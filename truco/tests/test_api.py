@@ -48,7 +48,15 @@ def test_crear_partida_1v1_devuelve_id_y_estado(client):
     assert data["players"] == ["A", "B"]
     assert data["flor_enabled"] is False
     assert data["state"]["flor_enabled"] is False
-    assert len(data["state"]["you"]["hand"]) == 3  # mano inicial repartida
+    # El reparto ocurre en el hilo de la partida: se espera a que el estado lo refleje.
+    deadline = time.time() + 5
+    while time.time() < deadline:
+        state = client.get(f"/matches/{data['match_id']}/state",
+                           params={"player": "A"}).json()
+        if len(state["you"]["hand"]) == 3:
+            break
+        time.sleep(0.01)
+    assert len(state["you"]["hand"]) == 3  # mano inicial repartida
 
 
 def test_crear_partida_puede_habilitar_variante_con_flor(client):
