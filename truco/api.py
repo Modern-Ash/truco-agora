@@ -11,6 +11,7 @@ import random
 import threading
 import time
 import uuid
+from pathlib import Path
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Deque, Dict, List, Literal, Optional, Tuple, Union
@@ -1229,6 +1230,21 @@ def post_sena(match_id: str, req: SenaRequest):
         signal=req.sena,
     )
     return {"ok": True, "de": req.de, "para": req.para, "sena": req.sena}
+
+
+# Webapp compilada (npm run build) servida desde la misma API para deploy en un
+# solo puerto. Se registra al final para no tapar las rutas de la API.
+_WEBAPP_DIST = Path(__file__).resolve().parent.parent / "webapp" / "dist"
+if _WEBAPP_DIST.is_dir():
+    from fastapi.responses import FileResponse
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def webapp(path: str):
+        file = (_WEBAPP_DIST / path).resolve()
+        if path and file.is_file() and file.is_relative_to(_WEBAPP_DIST):
+            return FileResponse(file)
+        # Fallback SPA: rutas de cliente como /mesa?match=... cargan index.html.
+        return FileResponse(_WEBAPP_DIST / "index.html")
 
 
 if __name__ == "__main__":
