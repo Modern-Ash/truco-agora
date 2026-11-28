@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { createMatch, getLLMModels } from "./api.js";
-import { NOMBRES_EQUIPOS, pickUnique, pickName, poolFor } from "./names.js";
+import {
+  NOMBRES_EQUIPOS,
+  pickUnique,
+  pickAgentName,
+  pickName,
+  poolFor,
+} from "./names.js";
 import { matchConfigKey, spectatorKey } from "./matchStorage.js";
 import SpanishCard from "./components/SpanishCard.jsx";
 import ModelPicker from "./components/ModelPicker.jsx";
@@ -33,7 +39,7 @@ function defaultSeats(mode) {
       provider: DEFAULT_LLM_PROVIDER,
       model: "",
       bluffLevel: "equilibrado",
-      autoName: true, // el nombre sigue siendo un default: se regenera al cambiar de tipo
+      autoName: true, // el nombre default se regenera al cambiar tipo o proveedor
     });
   }
   return seats;
@@ -98,7 +104,15 @@ export default function Lobby({ onCreated }) {
       if ("name" in patch) return { ...s, ...patch, autoName: false };
       if ("kind" in patch && patch.kind !== s.kind && s.autoName) {
         const excluded = seats.filter((_, k) => k !== i).map((x) => x.name);
-        return { ...s, ...patch, name: pickName(poolFor(patch.kind), excluded) };
+        const name = patch.kind === "agent"
+          ? pickAgentName(s.provider, excluded)
+          : pickName(poolFor(patch.kind), excluded);
+        return { ...s, ...patch, name };
+      }
+      if ("provider" in patch && patch.provider !== s.provider
+          && s.kind === "agent" && s.autoName) {
+        const excluded = seats.filter((_, k) => k !== i).map((x) => x.name);
+        return { ...s, ...patch, name: pickAgentName(patch.provider, excluded) };
       }
       return { ...s, ...patch };
     });

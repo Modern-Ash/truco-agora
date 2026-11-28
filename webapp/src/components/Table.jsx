@@ -7,6 +7,7 @@ import { createMatch, getState, postAction, postSena, postStep } from "../api.js
 import SpanishCard, { CardBack } from "./SpanishCard.jsx";
 import { teamDisplayName, winnerDisplayName } from "../teamNames.js";
 import { playTableSound } from "../tableAudio.js";
+import { matchConfigKey, spectatorKey } from "../matchStorage.js";
 
 const SENAS = ["guiño", "lengua", "ceja", "beso", "suspiro"];
 
@@ -394,7 +395,14 @@ export default function Table({ state: propState, matchId, seat }) {
     } catch {
       /* sin config previa */
     }
-    if (cfg) {
+    if (!cfg) {
+      // Spectators and guests may not have the creator's local config. Keep
+      // the action useful by taking them to the lobby instead of silently
+      // swallowing the click.
+      window.location.href = "/";
+      return;
+    }
+    try {
       const data = await createMatch({
         mode: cfg.mode,
         target_score: cfg.target_score,
@@ -420,7 +428,19 @@ export default function Table({ state: propState, matchId, seat }) {
         flor_enabled: cfg.flor_enabled,
         step_mode: cfg.players.every((player) => player.kind === "agent"),
       });
+      // Una revancha debe conservar el contexto que hacía usable la partida
+      // original. En particular, dos agentes vuelven a abrirse como espectador
+      // y la vista puede recuperar proveedor/modelo sin depender del match viejo.
+      localStorage.setItem("truco:lastConfig", JSON.stringify(cfg));
+      localStorage.setItem(matchConfigKey(data.match_id), JSON.stringify(cfg));
+      if (cfg.players.every((player) => player.kind === "agent")) {
+        localStorage.setItem(spectatorKey(data.match_id), "1");
+      }
       window.location.href = `/mesa?match=${data.match_id}`;
+    } catch (error) {
+      setActionError(
+        `No se pudo iniciar la revancha: ${error?.message || "error de conexión"}`
+      );
     }
   }
 
@@ -701,38 +721,53 @@ export default function Table({ state: propState, matchId, seat }) {
 
       {state.finished && (
         <div
-          className="overlay fixed inset-0 flex flex-col items-center justify-center
-                     gap-4 bg-base-deep/92 backdrop-blur-sm text-crema"
+          className="overlay fixed inset-0 z-50 flex items-center justify-center
+                     bg-base-deep/88 px-5 py-8 text-crema backdrop-blur-sm"
           data-testid="fin-partida"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="fin-partida-title"
         >
-          <h2 className="text-2xl font-bold">
-            {state.error
-              ? "Partida interrumpida"
-              : `🏆 Ganó ${winnerDisplayName(state.teams, state.winner)}`}
-          </h2>
-          {state.error && (
-            <p className="max-w-md px-5 text-center text-sm text-crema/65">
-              {state.error}
-            </p>
-          )}
-          <button
-            type="button"
-            onClick={revancha}
-            className="rounded-full bg-teal/20 border border-teal/50 px-8 py-2.5
-                       font-bold text-teal shadow-[0_0_24px_rgba(46,230,196,0.2)]
-                       transition hover:bg-teal/30"
-          >
-            Revancha
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              window.location.href = "/";
-            }}
-            className="rounded-full border border-crema/40 px-8 py-2.5 font-bold text-crema"
-          >
-            Lobby
-          </button>
+          <div className="relative z-10 flex w-full max-w-md flex-col items-center gap-4
+                          rounded-2xl border border-crema/15 bg-base/95 px-6 py-7
+                          text-center shadow-2xl shadow-black/60">
+            <h2 id="fin-partida-title" className="text-2xl font-bold">
+              {state.error
+                ? "Partida interrumpida"
+                : `🏆 Ganó ${winnerDisplayName(state.teams, state.winner)}`}
+            </h2>
+            {state.error && (
+              <p className="max-w-md text-sm text-crema/75">
+                {state.error}
+              </p>
+            )}
+            <div className="flex w-full flex-col gap-3 sm:flex-row sm:justify-center">
+              <button
+                type="button"
+                onClick={revancha}
+                className="min-h-11 flex-1 rounded-full border border-teal/70
+                           bg-teal/20 px-8 py-2.5 font-bold text-teal
+                           shadow-[0_0_24px_rgba(46,230,196,0.2)] transition
+                           hover:bg-teal/35 hover:shadow-[0_0_30px_rgba(46,230,196,0.32)]
+                           focus-visible:outline-2 focus-visible:outline-offset-2
+                           focus-visible:outline-teal"
+              >
+                Revancha
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.href = "/";
+                }}
+                className="min-h-11 flex-1 rounded-full border border-crema/55
+                           bg-crema/10 px-8 py-2.5 font-bold text-crema transition
+                           hover:bg-crema/20 focus-visible:outline-2
+                           focus-visible:outline-offset-2 focus-visible:outline-crema"
+              >
+                Lobby
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </main>

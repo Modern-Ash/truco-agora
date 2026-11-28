@@ -277,6 +277,16 @@ test("fin de partida muestra ganador y revancha", () => {
   expect(screen.getByTestId("fin-partida")).toHaveTextContent("Ganó Ana");
 });
 
+test("acciones de fin de partida permanecen activas y enfocables", () => {
+  const st = estado1v1({ finished: true, winner: "Equipo 1", turn: null, mano: null });
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+
+  const dialog = screen.getByTestId("fin-partida");
+  expect(dialog).toHaveAttribute("role", "dialog");
+  expect(screen.getByRole("button", { name: "Revancha" })).not.toBeDisabled();
+  expect(screen.getByRole("button", { name: "Lobby" })).not.toBeDisabled();
+});
+
 function estado2v2(over = {}) {
   return {
     ...BASE,
