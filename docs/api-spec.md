@@ -7,8 +7,9 @@ pasa por los controladores del motor y se valida contra las reglas.
 ## Decisiones
 
 - **Stack**: FastAPI + uvicorn (pydantic ya presente). Tests con `TestClient`.
-- **Modelo**: REST por turnos con sesiones de partida **en memoria**
-  (proceso único; persistencia queda fuera de alcance de esta iteración).
+- **Modelo**: REST por turnos con sesiones en un proceso único. Con
+  `TRUCO_DB_PATH` cada partida y sus asientos reservados se guardan en SQLite y
+  sobreviven reinicios (ver «Persistencia»); sin la variable viven en memoria.
 - **Ejecución**: cada partida corre el bucle del motor en un hilo propio;
   los jugadores web se conectan mediante `WebController`, un controlador que
   publica la decisión pendiente y se bloquea hasta que llega por HTTP.
@@ -54,6 +55,22 @@ Estado **visible** para ese jugador: sus cartas, jugadas de todos
 terminó, y si es su turno: `pending` con las opciones legales
 (`jugar`, cantos disponibles, `irse_al_mazo`, respuestas `quiero`/
 `no_quiero`/escalada) y un `id` único por decisión. Si el jugador no existe → 404.
+Incluye `claimed_seats`: los asientos humanos ya reservados. Si el asiento de
+`player` está reservado, la consulta exige `X-Seat-Token` → 403 sin él.
+
+### `POST /matches/{id}/seats/{jugador}/claim`
+Reserva un asiento humano para el dispositivo que llama y devuelve
+`{"player", "token"}`. Repetir la llamada con `X-Seat-Token` confirma la reserva
+(otra pestaña del mismo dispositivo). Asiento de otro → 409; jugador inexistente
+o agente → 404. La base guarda solo el SHA-256 del token. Con un asiento
+reservado, `state?player=`, `actions`, `advice` y `senas` exigen el mismo
+encabezado (403 sin él); los asientos libres siguen abiertos.
+
+### Persistencia (`TRUCO_DB_PATH`)
+Con la variable definida, cada partida se guarda en SQLite al crearse y al
+terminar cada mano (puntajes, mano, historial y cartas de la última mano). Al
+arrancar, las partidas sin terminar se reconstruyen y siguen al comienzo de la
+mano interrumpida. Sin la variable, la base es en memoria.
 
 ### `POST /matches/{id}/advice`
 
@@ -165,5 +182,5 @@ Cada línea utiliza campos estables como `event`, `request_id`, `match_id`,
 
 ## Fuera de alcance (esta iteración)
 
-- Persistencia entre reinicios del proceso, autenticación de usuarios,
-  WebSocket/SSE, salas múltiples por usuario.
+- Cuentas y autenticación de usuarios (los asientos se reservan por
+  dispositivo), WebSocket/SSE, salas múltiples por usuario.

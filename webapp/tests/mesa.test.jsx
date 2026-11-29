@@ -189,6 +189,7 @@ test("jugar una carta llama a la API y refresca el estado", async () => {
   render(<Table state={jugado} matchId="m1" seat="Ana" />);
 
   await user.click(screen.getByTestId("carta-espada-1"));
+  await user.click(screen.getByTestId("confirmar-carta"));
   await waitFor(() =>
     expect(postAction).toHaveBeenCalledWith("m1", {
       player: "Ana",
@@ -211,6 +212,7 @@ test("jugar boca abajo envía tapada:true y desmarca el checkbox", async () => {
   expect(chk).not.toBeChecked();
   await user.click(chk);
   await user.click(screen.getByTestId("carta-oro-7"));
+  await user.click(screen.getByTestId("confirmar-carta"));
   await waitFor(() =>
     expect(postAction).toHaveBeenCalledWith(
       "m1",
@@ -448,6 +450,7 @@ test("jugada rechazada por el backend (422) muestra un toast de error", async ()
   render(<Table state={st} matchId="m1" seat="Ana" />);
 
   await user.click(screen.getByTestId("carta-oro-7"));
+  await user.click(screen.getByTestId("confirmar-carta"));
   await waitFor(() =>
     expect(screen.getByTestId("toast-error")).toHaveTextContent(
       "Carta 7 de oro no está en la mano"
@@ -463,6 +466,7 @@ test("fallo de red transitorio (sin status) no muestra toast de error", async ()
   render(<Table state={st} matchId="m1" seat="Ana" />);
 
   await user.click(screen.getByTestId("carta-oro-7"));
+  await user.click(screen.getByTestId("confirmar-carta"));
   await waitFor(() => expect(postAction).toHaveBeenCalled());
   expect(screen.queryByTestId("toast-error")).not.toBeInTheDocument();
 });
@@ -1515,4 +1519,71 @@ test("sin otros humanos en la mesa no se ofrece invitar", () => {
   st.others = st.others.map((o) => ({ ...o, agent: { provider: "mock", bluff_level: "equilibrado" } }));
   render(<Table state={st} matchId="m1" seat="Ana" />);
   expect(screen.queryByTestId("abrir-invitacion")).not.toBeInTheDocument();
+});
+
+
+test("en la mano, tocar una carta solo la elige: se juega al confirmar", async () => {
+  postAction.mockClear();
+  const user = userEvent.setup();
+  const st = estado1v1({ turn: "Ana" });
+  st.you.pending = { decision: "action", options: ["jugar"], call: null };
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+
+  await user.click(screen.getByTestId("carta-oro-7"));
+  expect(postAction).not.toHaveBeenCalled();
+  expect(screen.getByTestId("carta-oro-7")).toHaveClass("carta-elegida");
+  expect(screen.getByTestId("confirmar-carta")).toHaveTextContent("Jugar 7 de Oro");
+
+  // Tocar otra vez la misma carta la suelta.
+  await user.click(screen.getByTestId("carta-oro-7"));
+  expect(screen.queryByTestId("confirmar-carta")).not.toBeInTheDocument();
+});
+
+test("al responder un canto las cartas no se pueden jugar", () => {
+  const st = estado1v1({ turn: "Ana", call_vigente: "truco" });
+  st.you.pending = { decision: "response", options: ["quiero", "no_quiero"], call: "truco" };
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+  expect(screen.getByTestId("carta-oro-7")).toBeDisabled();
+  expect(screen.queryByTestId("toggle-tapada")).not.toBeInTheDocument();
+});
+
+test("la carta elegida se anuncia como presionada", async () => {
+  const st = estado1v1({ turn: "Ana" });
+  st.you.pending = { decision: "action", options: ["jugar"], call: null };
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+  await userEvent.setup().click(screen.getByTestId("carta-oro-7"));
+  expect(screen.getByTestId("carta-oro-7")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByTestId("carta-espada-1")).toHaveAttribute("aria-pressed", "false");
+});
+
+test("el panel del otro humano lo muestra ausente con invitación y presente al sumarse", async () => {
+  const st = estado1v1({ claimed_seats: ["Ana"] });
+  const { rerender } = render(<Table state={st} matchId="m-falta" seat="Ana" />);
+  const presencia = screen.getByTestId("presencia-Beto");
+  expect(presencia).toHaveTextContent("Ausente");
+  await userEvent.setup().click(screen.getByTestId("invitar-Beto"));
+  expect(screen.getByTestId("invite-dialog")).toBeInTheDocument();
+
+  rerender(<Table state={estado1v1({ claimed_seats: ["Ana", "Beto"] })} matchId="m-falta" seat="Ana" />);
+  expect(screen.getByTestId("presencia-Beto")).toHaveTextContent("Presente");
+  expect(screen.queryByTestId("invitar-Beto")).not.toBeInTheDocument();
+});
+
+test("un rival agente no muestra presencia ni invitación", () => {
+  const st = estado1v1();
+  st.others = st.others.map((o) => ({ ...o, agent: { provider: "mock", bluff_level: "equilibrado" } }));
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+  expect(screen.queryByTestId("presencia-Beto")).not.toBeInTheDocument();
+});
+
+test("mientras falta un humano la mesa espera: sin decisión, invitación en su panel", async () => {
+  const st = estado1v1({ claimed_seats: ["Ana"], waiting_for: ["Beto"], turn: null });
+  st.you.pending = null;
+  st.you.hand = [];
+  render(<Table state={st} matchId="m-espera" seat="Ana" />);
+  expect(screen.getByTestId("esperando")).toHaveTextContent("Esperando a Beto");
+  expect(screen.queryByTestId("panel-decision")).not.toBeInTheDocument();
+  // La única invitación está en el panel del jugador que falta.
+  await userEvent.setup().click(screen.getByTestId("invitar-Beto"));
+  expect(screen.getByTestId("invite-dialog")).toBeInTheDocument();
 });

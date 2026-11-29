@@ -29,7 +29,15 @@ describe("createMatch", () => {
     expect(JSON.parse(options.body)).toEqual(expect.objectContaining({
       team_names: ["Rosario", "Mendoza"],
       flor_enabled: true,
+      wait_for_players: true,
     }));
+  });
+
+  test("con un solo humano no pide esperar jugadores", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ match_id: "p" }) });
+    vi.stubGlobal("fetch", fetchMock);
+    await createMatch({ mode: "1v1", players: [{ name: "Fede", kind: "web" }, { name: "Bot", kind: "agent" }] });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).wait_for_players).toBe(false);
   });
 
   test("solicita las manos visibles solo para la vista de espectador", async () => {

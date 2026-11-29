@@ -250,6 +250,8 @@ class MatchSession:
         self.started_at = time.time()
         # Solicitud original, para persistir y reconstruir la partida.
         self.request: Optional[dict] = None
+        self.started = False
+        self.seats_changed = threading.Event()
         self._progress_lock = threading.Lock()
         self._last_progress_at = time.monotonic()
         self._last_progress_event = "session.created"
@@ -397,10 +399,23 @@ class MatchSession:
             "winner": getattr(self.match.winner, "name", None),
         }
 
+    def waiting_for(self) -> List[str]:
+        """Humanos que la partida espera antes de repartir (vacío si ya empezó)."""
+        if self.started or not (self.request or {}).get("wait_for_players"):
+            return []
+        claimed = get_store().claimed_seats(self.id)
+        return [name for name in self.web_controllers if name not in claimed]
+
     def _run(self) -> None:
         consecutive_failures = 0
         hand_number = 0
         self.record_progress("match.thread.started")
+        if self.waiting_for():
+            self.record_progress("match.waiting_players", missing=",".join(self.waiting_for()))
+        while self.waiting_for():
+            self.seats_changed.wait(timeout=1.0)
+            self.seats_changed.clear()
+        self.started = True
         while self.match.winner is None:
             hand_number += 1
             players = getattr(self.match, "players", ())
@@ -518,6 +533,8 @@ class CreateMatchRequest(BaseModel):
     team_names: Optional[List[str]] = None  # 2 nombres; si falta, "Equipo 1"/"Equipo 2"
     team_bluff_levels: Optional[List[str]] = None  # solo 2v2; equipo par/impar
     flor_enabled: bool = False       # variante ASART usual sin flor por default
+    # Con dos o más humanos: no se reparte hasta que todos reservaron su asiento.
+    wait_for_players: bool = False
 
 
 class ActionRequest(BaseModel):
@@ -630,6 +647,7 @@ def _snapshot(session: MatchSession,
         "call_vigente": call_vigente,
         "table_events": session.snapshot_table_events(),
         "claimed_seats": sorted(get_store().claimed_seats(session.id)),
+        "waiting_for": session.waiting_for(),
         "game_events": [
             {
                 **event,
@@ -1072,6 +1090,7 @@ def claim_seat(match_id: str, player: str,
         raise HTTPException(status_code=409,
                             detail=f"El asiento de {player} ya está ocupado")
     log_event(logger, "seat.claimed", match_id=match_id, player=player)
+    session.seats_changed.set()
     return {"player": player, "token": token}
 
 
@@ -1087,6 +1106,8 @@ def restore_matches() -> None:
             session = _build_session(match_id, req)
             if checkpoint:
                 restore_checkpoint(session.match, checkpoint)
+                # Una partida ya empezada no vuelve a esperar jugadores.
+                session.started = checkpoint.get("hand_number", 0) > 0
         except Exception as exc:  # noqa: BLE001 - una partida rota no frena el resto
             logger.warning("Partida %s: no se pudo restaurar: %s", match_id, exc)
             continue

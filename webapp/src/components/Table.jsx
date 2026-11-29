@@ -440,6 +440,12 @@ export default function Table({ state: propState, matchId, seat }) {
   const humanSeats = [...(you ? [you] : []), ...others]
     .filter((player) => !player.agent)
     .map((player) => player.name);
+  // Presencia de los otros humanos: "ausente" hasta que reservan su asiento.
+  const presenceProps = (player) => {
+    if (player.agent || humanSeats.length < 2 || state.finished) return {};
+    const present = (state.claimed_seats || []).includes(player.name);
+    return { presence: present ? "presente" : "ausente", onInvite: () => setInviteOpen(true) };
+  };
 
   async function send(payload) {
     if (busy) return;
@@ -467,8 +473,11 @@ export default function Table({ state: propState, matchId, seat }) {
     }
   }
 
+  // Responder un canto no admite tirar carta: el motor lo rechazaría (422).
+  const canPlayCard = myTurn && you?.pending?.decision !== "response";
+
   function playCard(card) {
-    if (!myTurn || busy) return;
+    if (!canPlayCard || busy) return;
     send({ action: "play_card", card, tapada });
     setTapada(false); // la jugada boca abajo es por única vez
   }
@@ -671,6 +680,7 @@ export default function Table({ state: propState, matchId, seat }) {
             isTurn={state.turn === partner.name}
             side="top"
             dataTestid={`slot-${partner.name}`}
+            {...presenceProps(partner)}
             onSena={() => setSenaAbierta((v) => !v)}
             senaAbierta={senaAbierta}
             senas={SENAS}
@@ -686,6 +696,7 @@ export default function Table({ state: propState, matchId, seat }) {
               isTurn={state.turn === rivals[0].name}
               side="left"
               dataTestid={`slot-${rivals[0].name}`}
+              {...presenceProps(rivals[0])}
             />
           )}
 
@@ -721,6 +732,7 @@ export default function Table({ state: propState, matchId, seat }) {
               isTurn={state.turn === rivals[1].name}
               side="right"
               dataTestid={`slot-${rivals[1].name}`}
+              {...presenceProps(rivals[1])}
             />
           )}
         </div>
@@ -792,7 +804,7 @@ export default function Table({ state: propState, matchId, seat }) {
                   )}
                   <p className="flex items-center gap-2 text-sm italic text-crema/70" data-testid="esperando" role="status">
                     <Spinner testId="player-wait-spinner" />
-                    Esperando a {state.turn || "que se resuelva la jugada"}…
+                    Esperando a {state.waiting_for?.join(" y ") || state.turn || "que se resuelva la jugada"}…
                   </p>
                 </div>
               )
@@ -822,8 +834,8 @@ export default function Table({ state: propState, matchId, seat }) {
                 ) : null}
               </div>
             )}
-            <Hand cards={you.hand} myTurn={myTurn} onPlay={playCard} />
-            {myTurn && (
+            <Hand cards={you.hand} myTurn={canPlayCard} onPlay={playCard} />
+            {canPlayCard && (
               <label
                 className="toggle-tapada inline-flex cursor-pointer items-center
                            gap-1.5 text-xs text-crema/70"
@@ -849,7 +861,9 @@ export default function Table({ state: propState, matchId, seat }) {
               <Spinner testId="activity-spinner" />
               {state.recovering
                 ? "Recuperando la partida…"
-                : state.turn
+                : state.waiting_for?.length
+                  ? `Esperando a ${state.waiting_for.join(" y ")}…`
+                  : state.turn
                   ? `${state.turn} está decidiendo…`
                   : "Resolviendo la jugada…"}
             </p>
@@ -1815,7 +1829,8 @@ function AgentIdentity({ player, className = "" }) {
 }
 
 function PlayerSlot({ player, isMano, isTurn, side, dataTestid,
-                      onSena, senaAbierta, senas, onElegirSena }) {
+                      onSena, senaAbierta, senas, onElegirSena,
+                      presence = null, onInvite = null }) {
   const sideClass = "self-center";
   return (
     <div
@@ -1838,6 +1853,30 @@ function PlayerSlot({ player, isMano, isTurn, side, dataTestid,
         {isTurn && <span className="chip turno inline-block ml-1.5 rounded-full bg-teal/20 border border-teal/50 px-2 py-0.5 text-[0.62rem] font-bold uppercase tracking-wide text-teal animate-pulso">JUGANDO</span>}
       </div>
       <AgentIdentity player={player} className="mt-1" />
+      {presence && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-2" data-testid={`presencia-${player.name}`}>
+          <span
+            className={
+              "rounded-full border px-2 py-0.5 text-[0.62rem] font-bold uppercase tracking-wide " +
+              (presence === "presente"
+                ? "border-teal/50 bg-teal/15 text-teal"
+                : "border-crema/30 bg-crema/10 text-crema/70")
+            }
+          >
+            {presence === "presente" ? "● Presente" : "○ Ausente"}
+          </span>
+          {presence === "ausente" && onInvite && (
+            <button
+              type="button"
+              onClick={onInvite}
+              data-testid={`invitar-${player.name}`}
+              className="rounded-full bg-oro px-3 py-1 text-[0.72rem] font-bold text-tinta hover:brightness-110"
+            >
+              ✉ Invitar con QR o link
+            </button>
+          )}
+        </div>
+      )}
       {onSena && (
         <div className="zona-senas relative inline-block">
           <button
