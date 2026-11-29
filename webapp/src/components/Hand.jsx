@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import SpanishCard, { CardBack } from "./SpanishCard.jsx";
 import { paloName } from "../cartas.js";
 
-export function CardFace({ card, onClick, disabled, testid, className = "" }) {
+export function CardFace({ card, onClick, disabled, testid, className = "", pressed }) {
   return (
     <SpanishCard
       card={card}
@@ -10,6 +10,7 @@ export function CardFace({ card, onClick, disabled, testid, className = "" }) {
       disabled={disabled}
       testid={testid}
       className={className}
+      pressed={pressed}
     />
   );
 }
@@ -59,6 +60,7 @@ export default function Hand({ cards, myTurn, onPlay }) {
               testid={`carta-${c.palo}-${c.numero}`}
               disabled={!myTurn}
               className={isSelected ? "carta-elegida" : ""}
+              pressed={myTurn ? isSelected : undefined}
               onClick={() => setSelected(isSelected ? null : cardKey(c))}
             />
           );

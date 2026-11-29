@@ -76,6 +76,7 @@ export default function SpanishCard({
   disabled = false,
   testid,
   className = "",
+  pressed,
 }) {
   const Tag = onClick ? "button" : "span";
   const figure = FIGURE_NAMES[card.numero];
@@ -83,7 +84,7 @@ export default function SpanishCard({
 
   return (
     <Tag
-      {...(onClick ? { type: "button", disabled, onClick } : {})}
+      {...(onClick ? { type: "button", disabled, onClick, "aria-pressed": pressed } : {})}
       className={`spanish-card spanish-card--${size} palo-${card.palo} ${className}`}
       data-testid={testid}
       aria-label={label}

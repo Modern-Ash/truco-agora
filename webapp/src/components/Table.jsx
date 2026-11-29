@@ -467,8 +467,11 @@ export default function Table({ state: propState, matchId, seat }) {
     }
   }
 
+  // Responder un canto no admite tirar carta: el motor lo rechazaría (422).
+  const canPlayCard = myTurn && you?.pending?.decision !== "response";
+
   function playCard(card) {
-    if (!myTurn || busy) return;
+    if (!canPlayCard || busy) return;
     send({ action: "play_card", card, tapada });
     setTapada(false); // la jugada boca abajo es por única vez
   }
@@ -822,8 +825,8 @@ export default function Table({ state: propState, matchId, seat }) {
                 ) : null}
               </div>
             )}
-            <Hand cards={you.hand} myTurn={myTurn} onPlay={playCard} />
-            {myTurn && (
+            <Hand cards={you.hand} myTurn={canPlayCard} onPlay={playCard} />
+            {canPlayCard && (
               <label
                 className="toggle-tapada inline-flex cursor-pointer items-center
                            gap-1.5 text-xs text-crema/70"

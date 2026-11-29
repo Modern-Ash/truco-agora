@@ -1538,3 +1538,20 @@ test("en la mano, tocar una carta solo la elige: se juega al confirmar", async (
   await user.click(screen.getByTestId("carta-oro-7"));
   expect(screen.queryByTestId("confirmar-carta")).not.toBeInTheDocument();
 });
+
+test("al responder un canto las cartas no se pueden jugar", () => {
+  const st = estado1v1({ turn: "Ana", call_vigente: "truco" });
+  st.you.pending = { decision: "response", options: ["quiero", "no_quiero"], call: "truco" };
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+  expect(screen.getByTestId("carta-oro-7")).toBeDisabled();
+  expect(screen.queryByTestId("toggle-tapada")).not.toBeInTheDocument();
+});
+
+test("la carta elegida se anuncia como presionada", async () => {
+  const st = estado1v1({ turn: "Ana" });
+  st.you.pending = { decision: "action", options: ["jugar"], call: null };
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+  await userEvent.setup().click(screen.getByTestId("carta-oro-7"));
+  expect(screen.getByTestId("carta-oro-7")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByTestId("carta-espada-1")).toHaveAttribute("aria-pressed", "false");
+});
