@@ -29,6 +29,8 @@ export function createMatch({
       mode, target_score, players, seed,
       engine, engine_provider, engine_model, step_mode,
       team_names, team_bluff_levels, flor_enabled,
+      // Con dos o más humanos la partida espera a que todos se sienten.
+      wait_for_players: (players || []).filter((p) => p.kind === "web").length >= 2,
     }),
   });
 }

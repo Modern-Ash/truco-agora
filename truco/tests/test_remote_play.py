@@ -101,3 +101,25 @@ def test_partida_se_reanuda_tras_reinicio_con_puntaje_y_asientos(client, store):
     _wait(lambda: len(client.get(f"/matches/{match_id}/state", params={"player": "Papa"},
                                  headers={"X-Seat-Token": tokens["Papa"]})
                       .json()["you"]["hand"]) == 3)
+
+
+def test_con_espera_no_se_reparte_hasta_que_todos_los_humanos_esten(client):
+    match_id = client.post("/matches", json={**DOS_HUMANOS, "wait_for_players": True}).json()["match_id"]
+    papa = client.post(f"/matches/{match_id}/seats/Papa/claim").json()["token"]
+    headers = {"X-Seat-Token": papa}
+
+    time.sleep(0.3)
+    st = client.get(f"/matches/{match_id}/state", params={"player": "Papa"}, headers=headers).json()
+    assert st["waiting_for"] == ["Hija"]
+    assert st["you"]["hand"] == [] and st["you"]["pending"] is None
+
+    client.post(f"/matches/{match_id}/seats/Hija/claim")
+    st = _wait(lambda: (lambda s: s if len(s["you"]["hand"]) == 3 else None)(
+        client.get(f"/matches/{match_id}/state", params={"player": "Papa"}, headers=headers).json()))
+    assert st["waiting_for"] == []
+
+
+def test_sin_espera_la_partida_arranca_como_siempre(client):
+    match_id = client.post("/matches", json=DOS_HUMANOS).json()["match_id"]
+    _wait(lambda: len(client.get(f"/matches/{match_id}/state",
+                                 params={"player": "Papa"}).json()["you"]["hand"]) == 3)

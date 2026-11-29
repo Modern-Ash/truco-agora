@@ -1555,3 +1555,35 @@ test("la carta elegida se anuncia como presionada", async () => {
   expect(screen.getByTestId("carta-oro-7")).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByTestId("carta-espada-1")).toHaveAttribute("aria-pressed", "false");
 });
+
+test("el panel del otro humano lo muestra ausente con invitación y presente al sumarse", async () => {
+  const st = estado1v1({ claimed_seats: ["Ana"] });
+  const { rerender } = render(<Table state={st} matchId="m-falta" seat="Ana" />);
+  const presencia = screen.getByTestId("presencia-Beto");
+  expect(presencia).toHaveTextContent("Ausente");
+  await userEvent.setup().click(screen.getByTestId("invitar-Beto"));
+  expect(screen.getByTestId("invite-dialog")).toBeInTheDocument();
+
+  rerender(<Table state={estado1v1({ claimed_seats: ["Ana", "Beto"] })} matchId="m-falta" seat="Ana" />);
+  expect(screen.getByTestId("presencia-Beto")).toHaveTextContent("Presente");
+  expect(screen.queryByTestId("invitar-Beto")).not.toBeInTheDocument();
+});
+
+test("un rival agente no muestra presencia ni invitación", () => {
+  const st = estado1v1();
+  st.others = st.others.map((o) => ({ ...o, agent: { provider: "mock", bluff_level: "equilibrado" } }));
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+  expect(screen.queryByTestId("presencia-Beto")).not.toBeInTheDocument();
+});
+
+test("mientras falta un humano la mesa espera: sin decisión y con invitación", async () => {
+  const st = estado1v1({ claimed_seats: ["Ana"], waiting_for: ["Beto"], turn: null });
+  st.you.pending = null;
+  st.you.hand = [];
+  render(<Table state={st} matchId="m-espera" seat="Ana" />);
+  const panel = screen.getByTestId("esperando-jugadores");
+  expect(panel).toHaveTextContent("La partida empieza cuando se sume Beto");
+  expect(screen.queryByTestId("panel-decision")).not.toBeInTheDocument();
+  await userEvent.setup().click(within(panel).getByRole("button"));
+  expect(screen.getByTestId("invite-dialog")).toBeInTheDocument();
+});
