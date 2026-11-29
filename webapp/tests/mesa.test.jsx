@@ -122,7 +122,12 @@ test("muestra consejo LLM de la decisión vigente sin jugar por el humano", asyn
   st.you.pending = { id: "turn-1", decision: "response", options: ["quiero", "no_quiero"], call: "truco" };
   getAdvice.mockResolvedValue({ decision_id: "turn-1", provider: "codex", choice: "quiero", card: null });
   render(<Table state={st} matchId="m1" seat="Ana" />);
-  await waitFor(() => expect(screen.getByTestId("llm-advice")).toHaveTextContent("Quiero"));
+  // La sugerencia no se muestra hasta tocar la lamparita.
+  const lampara = await screen.findByTestId("asesor-lampara");
+  expect(screen.queryByTestId("llm-advice")).not.toBeInTheDocument();
+  await userEvent.setup().click(lampara);
+  expect(screen.getByTestId("llm-advice")).toHaveTextContent("Yo que vos, mandaría Quiero");
+  expect(postAction).not.toHaveBeenCalled(); // tocar la lamparita no juega
   expect(screen.getByTestId("banner-canto")).toHaveTextContent("Te cantaron Truco");
   // La opción sugerida se marca en el botón mismo; las demás quedan igual.
   expect(screen.getByTestId("accion-quiero")).toHaveClass("accion--sugerida");
@@ -1586,4 +1591,15 @@ test("mientras falta un humano la mesa espera: sin decisión, invitación en su 
   // La única invitación está en el panel del jugador que falta.
   await userEvent.setup().click(screen.getByTestId("invitar-Beto"));
   expect(screen.getByTestId("invite-dialog")).toBeInTheDocument();
+});
+
+test("si el asesor sugiere una carta, la lamparita va junto a la pregunta", async () => {
+  const st = estado1v1({ turn: "Ana" });
+  st.you.pending = { id: "turn-c", decision: "card", options: ["play_card"], call: null };
+  getAdvice.mockResolvedValue({ decision_id: "turn-c", provider: "ollama", choice: "1",
+    card: { palo: "espada", numero: 1 } });
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+  const titulo = screen.getByTestId("banner-canto");
+  await userEvent.setup().click(await within(titulo).findByTestId("asesor-lampara"));
+  expect(screen.getByTestId("llm-advice")).toHaveTextContent("mandaría el 1 de espada");
 });

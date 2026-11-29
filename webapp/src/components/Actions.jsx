@@ -22,7 +22,7 @@ export function actionLabel(opt) {
   return LABELS[opt] || opt;
 }
 
-export default function Actions({ pending, onAction, suggested = null }) {
+export default function Actions({ pending, onAction, suggested = null, lamp = null }) {
   if (!pending) return null;
   const { decision, options } = pending;
 
@@ -44,7 +44,8 @@ export default function Actions({ pending, onAction, suggested = null }) {
       className="acciones flex flex-wrap justify-center gap-2"
       data-testid="acciones"
     >
-      {buttons.map((opt) => (
+      {buttons.map((opt) => {
+        const button = (
         <button
           type="button"
           key={opt}
@@ -71,9 +72,13 @@ export default function Actions({ pending, onAction, suggested = null }) {
           }
         >
           {actionLabel(opt)}
-          {isSuggested(opt) && <span className="accion__idea" aria-hidden="true">💡</span>}
         </button>
-      ))}
+        );
+        // La lamparita va al lado del botón, no adentro: tocarla no juega.
+        return isSuggested(opt) && lamp ? (
+          <span key={opt} className="accion-con-idea">{button}{lamp}</span>
+        ) : button;
+      })}
     </div>
   );
 }

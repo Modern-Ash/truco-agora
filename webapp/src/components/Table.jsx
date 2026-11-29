@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Hand from "./Hand.jsx";
 import Actions, { actionLabel } from "./Actions.jsx";
 import InviteDialog from "./InviteDialog.jsx";
+import AdviceLamp from "./AdviceLamp.jsx";
 import Scoreboard from "./Scoreboard.jsx";
 import Spinner from "./Spinner.jsx";
 import { createMatch, getAdvice, getState, postAction, postSena, postStep } from "../api.js";
@@ -473,6 +474,20 @@ export default function Table({ state: propState, matchId, seat }) {
     }
   }
 
+  const adviceReady = Boolean(myTurn && !busy && adviceDecisionId
+    && advice?.id === adviceDecisionId && advice.choice);
+  const adviceLamp = adviceReady && (
+    <AdviceLamp>
+      Yo que vos, mandaría{" "}
+      <strong>{advice.card
+        ? `el ${advice.card.numero} de ${advice.card.palo}`
+        : advice.choice === "jugar" ? "una carta" : actionLabel(advice.choice)}</strong>
+      <small> · {advice.provider}</small>
+    </AdviceLamp>
+  );
+  // Sugerencias sin botón propio (una carta): la lamparita va junto a la pregunta.
+  const lampOnTitle = adviceReady && (advice.card || advice.choice === "jugar");
+
   // Responder un canto no admite tirar carta: el motor lo rechazaría (422).
   const canPlayCard = myTurn && you?.pending?.decision !== "response";
 
@@ -777,6 +792,11 @@ export default function Table({ state: propState, matchId, seat }) {
                 <div className="flex flex-col items-center gap-0.5">
                   <h3 id="decision-titulo" className="decision-panel__titulo font-serif-display text-lg font-bold text-crema" data-testid="banner-canto">
                     {decisionPrompt(you.pending).title}
+                    {lampOnTitle && adviceLamp}
+                    {myTurn && advice?.loading && advice?.id === adviceDecisionId && (
+                      <span className="advice-lamp advice-lamp--thinking" title="El asesor la está junando…"
+                            aria-label="El asesor la está junando" role="img" data-testid="advice-spinner">💡</span>
+                    )}
                   </h3>
                   <p className="text-xs text-crema/60">{decisionPrompt(you.pending).hint}</p>
                 </div>
@@ -784,6 +804,7 @@ export default function Table({ state: propState, matchId, seat }) {
                   pending={you.pending}
                   onAction={(p) => send(p)}
                   suggested={!advice?.loading && advice?.id === adviceDecisionId ? advice?.choice : null}
+                  lamp={lampOnTitle ? null : adviceLamp}
                 />
               </section>
             ) : myTurn ? (
@@ -814,24 +835,6 @@ export default function Table({ state: propState, matchId, seat }) {
               <small className="text-xs text-crema/50" data-testid="llm-advice-error">
                 El asesor se colgó. Jugala vos, que sabés.
               </small>
-            )}
-            {/* Solo aparece si hay algo que decir: sin asesor configurado no ocupa lugar. */}
-            {myTurn && !busy && adviceDecisionId && advice?.id === adviceDecisionId
-              && (advice.loading || advice.choice) && (
-              <div className="llm-advice" data-testid="llm-advice" role="status" aria-live="polite">
-                <span className="llm-advice__spark" aria-hidden="true">💡</span>
-                {advice.loading ? (
-                  <><Spinner testId="advice-spinner" /> El asesor la está junando…</>
-                ) : advice.choice ? (
-                  <>
-                    <span className="llm-advice__label">Yo que vos, mandaría</span>
-                    <strong>{advice.card
-                      ? `${advice.card.numero} de ${advice.card.palo}`
-                      : advice.choice === "jugar" ? "una carta" : actionLabel(advice.choice)}</strong>
-                    <small title={`Sugerencia de ${advice.provider}`}>· {advice.provider}</small>
-                  </>
-                ) : null}
-              </div>
             )}
             <Hand cards={you.hand} myTurn={canPlayCard} onPlay={playCard} />
             {canPlayCard && (
