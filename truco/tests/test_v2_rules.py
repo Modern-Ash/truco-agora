@@ -133,9 +133,9 @@ def test_falta_envido_buenas_faltante_del_lider():
     awards = []
     original = m._award
 
-    def spying(team, points):
+    def spying(team, points, reason):
         awards.append((team.name, points))
-        return original(team, points)
+        return original(team, points, reason)
     m._award = spying
     m.play_match()
     # la falta pagó exactamente el faltante del líder (30-18)
