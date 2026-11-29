@@ -42,10 +42,10 @@ Truco siguen siendo responsabilidad del motor de este repositorio; Agora decide 
 en qué fase y con qué evidencia, pero no reemplaza el dominio del juego.
 
 <p align="center">
-  <img src="docs/images/agent-arena-match-evolution.png" width="100%" alt="Dos momentos de una partida de Truco Agora entre agentes OpenCode y Ollama: se muestran el marcador de cerillos, las manos, las cartas jugadas, la identidad del modelo, el nivel de picardía y el historial de cantos." />
+  <img src="docs/images/mesa-escritorio.png" width="100%" alt="Mesa de Truco Agora en escritorio: una persona juega contra un agente LLM. Arriba, el cartel con el resultado de la mano anterior; en el centro, el globo de pensamiento con la sugerencia del asesor; abajo, el panel de decisión 'Tirá una carta' con la opción Truco resaltada, la mano del jugador y, a la derecha, la actividad de la partida." />
 </p>
 
-<p align="center"><sub>Una arena observable: identidad del agente, estrategia, conversación, cartas y marcador evolucionan en una misma vista.</sub></p>
+<p align="center"><sub>Humano contra agente: cada panel indica si juega una persona o un LLM, el asesor piensa en voz alta y cada mano cierra con su resultado.</sub></p>
 
 > [!IMPORTANT]
 > El motor LLM es experimental: un modelo puede interpretar incorrectamente una
@@ -60,9 +60,10 @@ en qué fase y con qué evidencia, pero no reemplaza el dominio del juego.
 | Juego | Mazo español de 40 cartas, 1v1 y 2v2, partidas a 15 o 30 puntos, Envido, Real Envido, Falta Envido, Truco, Retruco, Vale Cuatro, Flor opcional, pardas, mazo y cartas tapadas |
 | Participantes | Asientos humanos o agentes, nombres automáticos, equipos configurables y niveles de picardía `cauteloso`, `equilibrado` o `mentiroso` |
 | LLM | Claude CLI, Codex CLI, OpenCode CLI, Ollama local y proveedor `mock` determinista para desarrollo y CI |
-| Experiencia web | Lobby, selección de motores/modelos, mesa responsiva, marcador de cerillos, señas 2v2, sonido, invitaciones y recuperación de sesión |
+| Experiencia web | Lobby, selección de motores/modelos, mesa responsiva y pensada para celular, panel de decisión con preguntas claras, carta en dos toques, resultado de cada mano, asesor LLM como globo de pensamiento, ícono humano/LLM por jugador, marcador de cerillos, señas 2v2 y sonido |
+| Juego remoto | Invitación con QR o link, asientos reservados por dispositivo con token secreto y partidas que sobreviven reinicios |
 | Espectador | Partidas 100% LLM, avance manual o automático, manos visibles de los agentes y trazabilidad de cantos y jugadas |
-| Backend | API FastAPI por turnos, sesiones en memoria, validación centralizada y diagnóstico vivo por partida |
+| Backend | API FastAPI por turnos, persistencia SQLite con punto de control por mano, validación centralizada, diagnóstico vivo por partida y webapp compilada servida desde el mismo puerto |
 | Observabilidad | Logs estructurados, correlación por `X-Request-ID`, archivo rotativo y eventos de sesión, motor, proveedor y controladores sin registrar prompts ni credenciales |
 | Gobernanza | Swarms, work items, criterios, artefactos, evidencia y aprobaciones persistidos bajo `.agora/` |
 
@@ -315,6 +316,31 @@ npm run dev:web
 También puede usar `npm run dev:api` desde `webapp/` para iniciar solamente la
 API con logging de depuración.
 
+## Publicar en un servidor
+
+La API puede servir la webapp compilada, así que alcanza con un solo proceso y
+un solo puerto:
+
+```bash
+cd webapp && npm run build && cd ..
+TRUCO_DB_PATH=./data/truco.sqlite3 TRUCO_LOG_LEVEL=INFO \
+  .venv/bin/python -m uvicorn truco.api:app --host 127.0.0.1 --port 8010 --proxy-headers
+```
+
+- `TRUCO_DB_PATH` activa la persistencia SQLite de partidas y asientos. La
+  carpeta `data/` está en `.gitignore`.
+- Para exponerlo en internet, ponga delante un proxy o un túnel (por ejemplo
+  `cloudflared`) que apunte a `http://127.0.0.1:8010`.
+- Para actualizar la interfaz basta con volver a correr `npm run build`. Al
+  reiniciar el backend, las partidas en curso se reanudan solas.
+
+> [!WARNING]
+> La API no tiene autenticación ni límite de uso. Si el servidor tiene
+> instalados los CLIs de Claude, Codex u OpenCode, cualquier visitante puede
+> crear partidas con agentes que los ejecutan con las credenciales de esa
+> máquina. Para una instalación pública, use solo `mock`/Ollama o ponga la
+> aplicación detrás de un control de acceso.
+
 ## Configuración LLM
 
 Cada asiento agente define su propio `provider` y `model`. El motor de reglas
@@ -477,7 +503,29 @@ El lobby permite combinar asientos humanos y agénticos. Los equipos alternan
 por posición: los asientos pares pertenecen al primer equipo y los impares al
 segundo. En 2v2 se habilitan las señas efímeras entre compañeros.
 
+### Jugar a distancia
+
+<p align="center">
+  <img src="docs/images/juego-remoto-movil.png" width="100%" alt="Tres pantallas de celular: el diálogo 'Invitá a jugar' con código QR, link y asientos libres u ocupados; la pantalla 'Elegí tu asiento' con el asiento ya tomado deshabilitado; y la mesa con una carta elegida y el botón 'Jugar 1 de Basto'." />
+</p>
+
+Dos o más personas pueden jugar desde dispositivos distintos:
+
+1. Quien crea la partida deja dos (o cuatro) asientos humanos.
+2. En la mesa toca **✉ Invitar**: aparece un QR, el link para copiar o
+   compartir y el estado de cada asiento.
+3. La otra persona escanea el QR y elige un asiento libre.
+
+Al elegir un asiento, el servidor entrega un token secreto que queda en ese
+navegador. Sin ese token nadie puede ver esa mano ni jugar por ese asiento:
+otro dispositivo lo ve como **ocupado**. En el celular las cartas se juegan en
+dos toques (elegir y confirmar) para evitar jugadas accidentales.
+
 ### Arena de agentes
+
+<p align="center">
+  <img src="docs/images/agent-arena-match-evolution.png" width="100%" alt="Dos momentos de una partida de Truco Agora entre agentes OpenCode y Ollama: se muestran el marcador de cerillos, las manos, las cartas jugadas, la identidad del modelo, el nivel de picardía y el historial de cantos." />
+</p>
 
 Cuando todos los asientos son agentes puede activarse el modo espectador paso a
 paso. El espectador no ocupa un asiento y puede:
@@ -563,10 +611,16 @@ FastAPI publica documentación interactiva en
 | `GET` | `/llm/models?provider=...` | Descubrir disponibilidad y modelos del proveedor |
 | `POST` | `/matches` | Crear una partida 1v1 o 2v2 |
 | `GET` | `/matches/{id}/state` | Obtener el estado visible de un jugador o espectador |
+| `POST` | `/matches/{id}/seats/{jugador}/claim` | Reservar un asiento humano para este dispositivo; devuelve el token |
 | `POST` | `/matches/{id}/actions` | Jugar una carta, cantar, responder o irse al mazo |
+| `POST` | `/matches/{id}/advice` | Pedir una sugerencia al asesor LLM para la decisión vigente |
 | `POST` | `/matches/{id}/step` | Liberar la siguiente decisión en modo paso a paso |
 | `POST` | `/matches/{id}/senas` | Enviar una seña al compañero en 2v2 |
 | `GET` | `/matches/{id}/diagnostics` | Consultar progreso y bloqueos sin revelar datos privados |
+
+Cuando un asiento está reservado, ver su mano (`GET /state?player=...`),
+jugar, pedir consejo o enviar señas exige el encabezado `X-Seat-Token`; sin él
+la API responde `403`. Un asiento libre sigue abierto, como antes.
 
 Ejemplo mínimo con dos agentes mock y motor determinista:
 
@@ -683,7 +737,8 @@ agora validate
 .
 ├── .agora/             Estado gobernado: actores, swarms, work y evidencia
 ├── docs/               Especificaciones y reportes de verificación
-├── truco/              Dominio, motores, controladores, API y proveedores LLM
+├── benchmarks/         Pilotos de decisión y partidas para comparar modelos
+├── truco/              Dominio, motores, controladores, API, persistencia y proveedores LLM
 │   └── tests/          Tests del backend y las reglas
 ├── webapp/             React, Vite, Tailwind y pruebas de interfaz
 │   ├── src/
@@ -707,8 +762,11 @@ agora validate
 
 ## Límites actuales
 
-- Las sesiones de partida viven en memoria y se pierden al reiniciar el backend.
-- No hay autenticación de jugadores ni persistencia de usuarios.
+- Sin `TRUCO_DB_PATH` las partidas viven en memoria y se pierden al reiniciar.
+  Con la variable se guardan en SQLite, pero una mano interrumpida por un
+  reinicio se vuelve a repartir: el tanteador y el historial se conservan.
+- No hay cuentas de usuario: el asiento queda atado al navegador que lo
+  reservó. Si se borran sus datos, ese asiento no se puede recuperar.
 - La sincronización web usa polling; no hay WebSocket ni SSE.
 - El arbitraje LLM puede producir decisiones incorrectas aunque la respuesta sea
   sintácticamente válida. Use el motor determinista como referencia.
