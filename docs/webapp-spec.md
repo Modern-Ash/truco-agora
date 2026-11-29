@@ -64,9 +64,11 @@ Vista cenital estilo paño verde:
 - **Panel de decisión**: cuando te toca, una pregunta explícita y una ayuda
   corta ("¿Querés cantar envido?", "Te cantaron Truco", "Tirá una carta") con
   las opciones debajo.
-- **Asesor LLM**: su sugerencia aparece como globo de pensamiento sobre el
-  jugador y marca con un aro dorado y 💡 la opción sugerida. Sin asesor
-  configurado no se muestra nada.
+- **Asesor LLM**: su sugerencia es una línea en la zona del jugador, debajo de
+  las opciones («💡 Yo que vos, mandaría Envido · codex»; mientras piensa, «El
+  asesor la está junando…»), y marca con un aro dorado y 💡 la opción
+  sugerida. Nunca se superpone a la mesa. Sin asesor configurado no se muestra
+  nada.
 - **Resultado de cada mano**: al terminar, un cartel con el ganador, los puntos
   por origen (envido, nivel de truco, mazo, «no quiso») y el tanteador; el mismo
   resumen queda en «Actividad de la partida». Las vueltas se nombran

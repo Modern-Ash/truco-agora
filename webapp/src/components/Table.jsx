@@ -812,24 +812,23 @@ export default function Table({ state: propState, matchId, seat }) {
             {myTurn && !busy && adviceDecisionId && advice?.id === adviceDecisionId
               && advice.unavailable && !advice.unconfigured && (
               <small className="text-xs text-crema/50" data-testid="llm-advice-error">
-                El asesor no pudo responder. Podés jugar normalmente.
+                El asesor se colgó. Jugala vos, que sabés.
               </small>
             )}
-            {/* El globo de pensamiento solo aparece si hay algo que pensar: sin
-                asesor configurado no ocupa la mesa. */}
+            {/* Solo aparece si hay algo que decir: sin asesor configurado no ocupa lugar. */}
             {myTurn && !busy && adviceDecisionId && advice?.id === adviceDecisionId
               && (advice.loading || advice.choice) && (
               <div className="llm-advice" data-testid="llm-advice" role="status" aria-live="polite">
                 <span className="llm-advice__spark" aria-hidden="true">💡</span>
                 {advice.loading ? (
-                  <><Spinner testId="advice-spinner" /> El asesor está pensando…</>
+                  <><Spinner testId="advice-spinner" /> El asesor la está junando…</>
                 ) : advice.choice ? (
                   <>
-                    <span className="llm-advice__label">Sugerencia de {advice.provider}</span>
+                    <span className="llm-advice__label">Yo que vos, mandaría</span>
                     <strong>{advice.card
                       ? `${advice.card.numero} de ${advice.card.palo}`
-                      : advice.choice === "jugar" ? "Jugar una carta" : actionLabel(advice.choice)}</strong>
-                    <small>Según tu mano, el marcador y las jugadas visibles. Vos decidís.</small>
+                      : advice.choice === "jugar" ? "una carta" : actionLabel(advice.choice)}</strong>
+                    <small title={`Sugerencia de ${advice.provider}`}>· {advice.provider}</small>
                   </>
                 ) : null}
               </div>

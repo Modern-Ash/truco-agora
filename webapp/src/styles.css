@@ -211,100 +211,34 @@ body {
   border-radius: 18px;
   padding: 10px 16px;
 }
-/* Sugerencia del asesor como globo de pensamiento de historieta: nube de
-   papel con borde de tinta que flota sobre el jugador, burbujas que bajan
-   hacia su nombre y una lamparita con destellos (el chispazo de la idea). */
+/* Sugerencia del asesor: una línea dentro de la zona del jugador, nunca
+   encima de la mesa. La opción sugerida además se marca en su botón. */
 .llm-advice {
-  position: absolute;
-  bottom: calc(100% + 26px);
-  left: calc(50% + 40px);
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
+  display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
-  width: max-content;
-  max-width: min(80vw, 17rem);
-  padding: 14px 22px 16px;
-  border: 2.5px solid var(--color-tinta);
-  border-radius: 48% 52% 46% 54% / 58% 54% 46% 42%;
-  background: radial-gradient(circle at 30% 25%, #fffdf6, #f3ead2 75%);
-  color: var(--color-tinta);
-  text-align: center;
+  justify-content: center;
+  gap: 4px 8px;
+  max-width: 100%;
+  padding: 6px 14px;
+  border: 1px solid rgba(232, 184, 75, .45);
+  border-radius: 999px;
+  background: rgba(232, 184, 75, .1);
+  color: var(--color-crema);
   font-size: .82rem;
   line-height: 1.25;
-  box-shadow:
-    0 0 0 4px rgba(247, 243, 234, .14),
-    0 14px 30px rgba(0, 0, 0, .45);
-  transform-origin: bottom left;
-  animation: pensamiento-aparece .45s cubic-bezier(.2, 1.4, .4, 1) both,
-             pensamiento-flota 3.2s ease-in-out .45s infinite;
+  animation: asesor-aparece .3s ease-out both;
 }
-/* Burbujas que unen el globo con la cabeza del jugador. */
-.llm-advice::before,
-.llm-advice::after {
-  content: "";
-  position: absolute;
-  border: 2.5px solid var(--color-tinta);
-  border-radius: 50%;
-  background: #f7f0dc;
-}
-.llm-advice::before { width: 22px; height: 18px; left: 22px; bottom: -24px; }
-.llm-advice::after { width: 12px; height: 10px; left: 4px; bottom: -42px; }
-.llm-advice__spark {
-  position: absolute;
-  top: -20px;
-  right: 18%;
-  font-size: 1.5rem;
-  filter: drop-shadow(0 0 6px rgba(232, 184, 75, .95));
-  animation: pensamiento-chispa 1.6s ease-in-out infinite;
-}
-.llm-advice__label {
-  color: #8a5a00;
-  font-size: .68rem;
-  font-weight: 800;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-}
-.llm-advice strong {
-  font-family: var(--font-serif-display, serif);
-  font-size: 1.05rem;
-}
-.llm-advice small { color: rgba(22, 33, 28, .65); font-size: .7rem; }
-.llm-advice .spinner,
-.llm-advice [data-testid="advice-spinner"] { border-color: rgba(22, 33, 28, .25); border-top-color: var(--color-tinta); }
-
-@keyframes pensamiento-aparece {
-  from { opacity: 0; transform: scale(.3) translate(-20px, 30px); }
+.llm-advice__spark { filter: drop-shadow(0 0 4px rgba(232, 184, 75, .8)); }
+.llm-advice__label { color: rgba(247, 243, 234, .75); }
+.llm-advice strong { color: var(--color-oro); font-weight: 800; }
+.llm-advice small { color: rgba(247, 243, 234, .5); font-size: .7rem; }
+@keyframes asesor-aparece {
+  from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: none; }
 }
-@keyframes pensamiento-flota {
-  0%, 100% { translate: 0 0; }
-  50% { translate: 0 -5px; }
-}
-@keyframes pensamiento-chispa {
-  0%, 100% { transform: rotate(-8deg) scale(1); filter: drop-shadow(0 0 4px rgba(232, 184, 75, .7)); }
-  50% { transform: rotate(10deg) scale(1.15); filter: drop-shadow(0 0 12px rgba(255, 214, 102, 1)); }
-}
-@media (max-width: 640px) {
-  /* En el teléfono flotar encima tapaba las cartas de la mesa: el globo va
-     dentro de la zona del jugador, compacto, entre las opciones y la mano. */
-  .llm-advice {
-    position: relative;
-    bottom: auto;
-    left: auto;
-    max-width: 100%;
-    padding: 8px 24px 9px;
-    border-radius: 24px;
-    font-size: .78rem;
-    animation: pensamiento-aparece .45s cubic-bezier(.2, 1.4, .4, 1) both;
-  }
-  .llm-advice::before, .llm-advice::after { display: none; }
-  .llm-advice small { display: none; }
-  .llm-advice__spark { top: -14px; right: 10px; font-size: 1.2rem; }
-}
 @media (prefers-reduced-motion: reduce) {
-  .llm-advice, .llm-advice__spark { animation: none; }
+  .llm-advice { animation: none; }
 }
 .historial-dock {
   left: max(16px, calc((100vw - 90rem) / 2));
