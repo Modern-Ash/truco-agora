@@ -3,8 +3,12 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Lobby from "../src/Lobby.jsx";
 import { createMatch, getLLMModels } from "../src/api.js";
-import { NOMBRES_EQUIPOS, NOMBRES_HUMANOS, NOMBRES_AGENTES } from "../src/names.js";
-import { matchConfigKey, spectatorKey } from "../src/matchStorage.js";
+import {
+  NOMBRES_EQUIPOS,
+  NOMBRES_HUMANOS,
+  pickAgentName,
+} from "../src/names.js";
+import { matchConfigKey, seatKey, spectatorKey } from "../src/matchStorage.js";
 
 vi.mock("../src/api.js", () => ({
   createMatch: vi.fn(),
@@ -47,6 +51,29 @@ test("cada asiento arranca con un nombre humano distinto de un pool por defecto"
   render(<Lobby />);
   expect(screen.getByTestId("seat-0")).toHaveValue(NOMBRES_HUMANOS[0]);
   expect(screen.getByTestId("seat-1")).toHaveValue(NOMBRES_HUMANOS[1]);
+});
+
+test("los agentes reciben un apodo relacionado con el proveedor elegido", async () => {
+  const user = userEvent.setup();
+  render(<Lobby />);
+
+  await user.click(screen.getByTestId("seat-0-kind-agent"));
+  expect(screen.getByTestId("seat-0")).toHaveValue("Codexito");
+
+  await user.selectOptions(screen.getByTestId("seat-0-provider"), "ollama");
+  expect(screen.getByTestId("seat-0")).toHaveValue("Ollamita");
+});
+
+test("un nombre personalizado no cambia al cambiar el proveedor del agente", async () => {
+  const user = userEvent.setup();
+  render(<Lobby />);
+
+  await user.click(screen.getByTestId("seat-0-kind-agent"));
+  await user.clear(screen.getByTestId("seat-0"));
+  await user.type(screen.getByTestId("seat-0"), "La Maga");
+  await user.selectOptions(screen.getByTestId("seat-0-provider"), "claude");
+
+  expect(screen.getByTestId("seat-0")).toHaveValue("La Maga");
 });
 
 test("cambiar a 2v2 muestra cuatro asientos", async () => {
@@ -288,7 +315,8 @@ test("marcar un asiento como agente muestra proveedor/modelo y se envía kind ag
         players: [
           { name: NOMBRES_HUMANOS[0], kind: "web" },
           {
-            name: NOMBRES_AGENTES[0], kind: "agent", provider: "opencode",
+            name: pickAgentName("opencode", [NOMBRES_HUMANOS[0]]),
+            kind: "agent", provider: "opencode",
             model: "openai/gpt-5.6-sol", bluff_level: "equilibrado",
           },
         ],
@@ -364,10 +392,9 @@ test("un nombre editado a mano no se pierde al cambiar el tipo de asiento", asyn
 
 // -------------------------------------------------- modo paso a paso
 
-test("checkbox de paso a paso está deshabilitado por defecto (asientos humanos)", () => {
+test("el ritmo de espectador no aparece con asientos humanos", () => {
   render(<Lobby />);
-  expect(screen.getByTestId("step-mode")).toBeDisabled();
-  expect(screen.getByTestId("step-mode")).not.toBeChecked();
+  expect(screen.queryByTestId("step-mode")).not.toBeInTheDocument();
 });
 
 test("todos los agentes activan step_mode y preparan la vista de espectador", async () => {
@@ -388,13 +415,27 @@ test("todos los agentes activan step_mode y preparan la vista de espectador", as
     )
   );
   expect(localStorage.getItem(spectatorKey("abc"))).toBe("1");
+  expect(localStorage.getItem(seatKey("abc"))).toBeNull();
   expect(JSON.parse(localStorage.getItem(matchConfigKey("abc"))).players)
     .toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: "agent", provider: "codex" }),
     ]));
 });
 
-test("volver a marcar un asiento como humano desactiva el paso a paso", async () => {
+test("una mesa mixta abre directamente el único asiento humano", async () => {
+  const user = userEvent.setup();
+  createMatch.mockResolvedValue({ match_id: "mixta" });
+  render(<Lobby onCreated={vi.fn()} />);
+
+  const humanName = screen.getByTestId("seat-0").value;
+  await user.click(screen.getByTestId("seat-1-kind-agent"));
+  await user.click(screen.getByTestId("crear"));
+
+  await waitFor(() => expect(localStorage.getItem(seatKey("mixta"))).toBe(humanName));
+  expect(localStorage.getItem(spectatorKey("mixta"))).toBeNull();
+});
+
+test("volver a marcar un asiento como humano oculta el paso a paso", async () => {
   const user = userEvent.setup();
   render(<Lobby />);
 
@@ -403,6 +444,5 @@ test("volver a marcar un asiento como humano desactiva el paso a paso", async ()
   expect(screen.getByTestId("step-mode")).toBeChecked();
 
   await user.click(screen.getByTestId("seat-0-kind-web"));
-  expect(screen.getByTestId("step-mode")).toBeDisabled();
-  expect(screen.getByTestId("step-mode")).not.toBeChecked();
+  expect(screen.queryByTestId("step-mode")).not.toBeInTheDocument();
 });

@@ -11,16 +11,18 @@ import random
 import threading
 import time
 import uuid
+from pathlib import Path
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Deque, Dict, List, Literal, Optional, Tuple, Union
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from .cards import Card
 from .controller import (
     DeterministicMockLLMClient,
+    ENVIDO_CALLS,
     LLMController,
     PlayerController,
     VisibleState,
@@ -30,6 +32,7 @@ from .llm_engine import LLMEngine
 from .llm_providers import build_llm_client, discover_models
 from .observability import configure_logging, log_event
 from .step_mode import PendingStep, StepGate, SteppedController
+from .storage import get_store, match_checkpoint, restore_checkpoint
 
 
 configure_logging()
@@ -48,6 +51,7 @@ class Decision:
     options: List[str]
     call: Optional[str]            # canto al que se responde (kind=response)
     visible: Optional[VisibleState] = None
+    id: str = field(default_factory=lambda: uuid.uuid4().hex)
     event: threading.Event = field(default_factory=threading.Event)
 
 
@@ -75,7 +79,14 @@ class WebController(PlayerController):
                 return None
             d = self.pending
             return {"decision": d.kind, "options": list(d.options),
-                    "call": d.call}
+                    "call": d.call, "id": d.id}
+
+    def snapshot_advice_context(self, decision_id: str) -> Optional[tuple]:
+        with self._lock:
+            d = self.pending
+            if d is None or d.id != decision_id or self._inbox:
+                return None
+            return d.kind, list(d.options), d.call, d.visible
 
     def peek_hand(self) -> List[Card]:
         """Cartas de la decisión pendiente vigente (validación HTTP)."""
@@ -132,6 +143,12 @@ class WebController(PlayerController):
         started = time.monotonic()
         d = Decision(kind=kind, options=options, call=call, visible=state)
         with self._lock:
+            # `play_card` durante la oferta inicial puede adelantar acción y
+            # carta detrás de `no_envido`. Si el rival canta envido antes de
+            # esa acción, la respuesta interrumpe esa intención: la carta
+            # debe elegirse otra vez después de resolver el canto.
+            if kind == "response" and self._inbox and self._inbox[0].kind != "response":
+                self._inbox.clear()
             self.pending = d
         log_event(
             logger,
@@ -177,7 +194,7 @@ class WebController(PlayerController):
         return self._ask("action", options, state)
 
     def choose_card(self, state: VisibleState) -> Card:
-        value = self._take("card").value
+        value = self._ask("card", ["play_card"], state)
         if isinstance(value, tuple):
             card, tapada = value
             self._next_face_down = bool(tapada)
@@ -231,6 +248,8 @@ class MatchSession:
         self.engine_config = engine_config or {"kind": "deterministic"}
         self.team_bluff_levels = list(team_bluff_levels) if team_bluff_levels else None
         self.started_at = time.time()
+        # Solicitud original, para persistir y reconstruir la partida.
+        self.request: Optional[dict] = None
         self._progress_lock = threading.Lock()
         self._last_progress_at = time.monotonic()
         self._last_progress_event = "session.created"
@@ -253,6 +272,16 @@ class MatchSession:
             daemon=True,
             name=f"match-{match_id}",
         )
+
+    def persist(self, finished: bool = False) -> None:
+        """Guarda el punto de control de fin de mano; un fallo no corta la partida."""
+        if self.request is None:
+            return
+        try:
+            get_store().save_match(self.id, self.request,
+                                   match_checkpoint(self.match), finished=finished)
+        except Exception as exc:  # noqa: BLE001 - la persistencia es best effort
+            logger.warning("Partida %s: no se pudo guardar: %s", self.id, exc)
 
     def record_progress(self, event: str, **fields) -> None:
         with self._progress_lock:
@@ -428,6 +457,7 @@ class MatchSession:
                 consecutive_failures = 0
                 self.recovering = False
                 self.recovery_error = None
+                self.persist()
                 self.record_progress(
                     "match.hand.completed",
                     hand=hand_number,
@@ -438,6 +468,7 @@ class MatchSession:
                 )
 
         self.recovering = False
+        self.persist(finished=True)
         self.record_progress(
             "match.completed",
             winner=getattr(self.match.winner, "name", None),
@@ -496,6 +527,11 @@ class ActionRequest(BaseModel):
     respond: Optional[str] = None    # quiero | no_quiero | paso | con_flor_...
     card: Optional[CardIn] = None
     tapada: bool = False             # jugar la carta boca abajo (reglas-v2.md)
+
+
+class AdviceRequest(BaseModel):
+    player: str
+    decision_id: str
 
 
 class StepRequest(BaseModel):
@@ -593,6 +629,35 @@ def _snapshot(session: MatchSession,
         "turn": turn,
         "call_vigente": call_vigente,
         "table_events": session.snapshot_table_events(),
+        "claimed_seats": sorted(get_store().claimed_seats(session.id)),
+        "game_events": [
+            {
+                **event,
+                **({"card": {"tapada": True}}
+                   if event["type"] == "card.played"
+                   and event.get("face_down")
+                   and event.get("player") != player_name
+                   else {}),
+            }
+            for event in list(match.game_events)
+        ],
+        "played_history": [
+            {
+                "hand": index + 1,
+                "players": [
+                    {
+                        "name": p.name,
+                        "played": [
+                            ({"tapada": True} if tapada and p is not you
+                             else _card_out(card))
+                            for card, tapada in hand.get(p.name, [])
+                        ],
+                    }
+                    for p in match.players
+                ],
+            }
+            for index, hand in enumerate(match.played_history)
+        ],
         "last_agent_decision": session.snapshot_last_agent_decision(),
         "others": [],
     }
@@ -739,6 +804,14 @@ def _validate_and_push(controller: WebController, req: ActionRequest) -> None:
         raise HTTPException(status_code=422,
                             detail=f"Se esperaba una acción (opciones: {options})")
 
+    if kind == "card":
+        if req.action != "play_card":
+            raise HTTPException(status_code=422,
+                                detail="Se esperaba jugar una carta")
+        card = _validated_card(req.card, controller)
+        _submit([("card", (card, req.tapada))])
+        return
+
     raise HTTPException(status_code=422, detail=f"Decisión desconocida: {kind}")
 
 
@@ -814,60 +887,9 @@ def llm_models(provider: str = Query(...)):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@app.post("/matches", status_code=201)
-def create_match(req: CreateMatchRequest):
-    expected = 2 if req.mode == "1v1" else 4 if req.mode == "2v2" else None
-    if expected is None:
-        raise HTTPException(status_code=422, detail="mode debe ser 1v1 o 2v2")
-    if len(req.players) != expected:
-        raise HTTPException(status_code=422,
-                            detail=f"{req.mode} requiere {expected} jugadores")
-    if req.target_score not in (15, 30):
-        raise HTTPException(status_code=422, detail="target_score debe ser 15 o 30")
+def _build_session(match_id: str, req: "CreateMatchRequest") -> "MatchSession":
+    """Arma controladores, equipos y motor. Lo usan la creación y la restauración."""
     names = [p.name for p in req.players]
-    if len(set(names)) != len(names):
-        raise HTTPException(status_code=422, detail="Nombres duplicados")
-    match_id = uuid.uuid4().hex[:12]
-    log_event(
-        logger,
-        "match.create.requested",
-        match_id=match_id,
-        mode=req.mode,
-        target=req.target_score,
-        engine=req.engine,
-        players=",".join(names),
-        step_mode=req.step_mode,
-    )
-
-    if req.step_mode and any(spec.kind != "agent" for spec in req.players):
-        raise HTTPException(
-            status_code=422,
-            detail="step_mode requiere que todos los jugadores sean kind=agent",
-        )
-
-    if req.team_bluff_levels is not None:
-        if req.mode != "2v2":
-            raise HTTPException(
-                status_code=422,
-                detail="team_bluff_levels solo está disponible en partidas 2v2",
-            )
-        if len(req.team_bluff_levels) != 2:
-            raise HTTPException(
-                status_code=422,
-                detail="team_bluff_levels requiere exactamente dos niveles",
-            )
-        invalid_team_level = next(
-            (level for level in req.team_bluff_levels
-             if level not in LLMController.BLUFF_LEVELS),
-            None,
-        )
-        if invalid_team_level is not None:
-            raise HTTPException(
-                status_code=422,
-                detail=f"bluff_level de equipo inválido: {invalid_team_level} "
-                       f"(válidos: {LLMController.BLUFF_LEVELS})",
-            )
-
     # Ollama necesita un tag realmente instalado. Dejar ``model=None`` hacía
     # que el cliente probara "llama3" aunque /api/tags no lo publicara y la
     # primera decisión terminara en HTTP 404. Se valida antes de repartir para
@@ -1026,15 +1048,123 @@ def create_match(req: CreateMatchRequest):
         team_bluff_levels=req.team_bluff_levels,
     )
     session_holder["session"] = session
+    return session
+
+
+def _require_seat(session: "MatchSession", player: str,
+                  token: Optional[str]) -> None:
+    """Un asiento reservado solo se ve y se juega con su token."""
+    if not get_store().seat_allows(session.id, player, token):
+        raise HTTPException(status_code=403,
+                            detail=f"El asiento de {player} está ocupado en otro dispositivo")
+
+
+@app.post("/matches/{match_id}/seats/{player}/claim")
+def claim_seat(match_id: str, player: str,
+               x_seat_token: Optional[str] = Header(default=None)):
+    """Reserva un asiento humano para este dispositivo (o confirma la reserva)."""
+    session = get_session(match_id)
+    if player not in session.web_controllers:
+        raise HTTPException(status_code=404,
+                            detail=f"'{player}' no es un asiento humano de esta partida")
+    token = get_store().claim_seat(match_id, player, x_seat_token)
+    if token is None:
+        raise HTTPException(status_code=409,
+                            detail=f"El asiento de {player} ya está ocupado")
+    log_event(logger, "seat.claimed", match_id=match_id, player=player)
+    return {"player": player, "token": token}
+
+
+@app.on_event("startup")
+def restore_matches() -> None:
+    """Reanuda las partidas sin terminar al comienzo de su próxima mano."""
+    for match_id, request, checkpoint in get_store().unfinished_matches():
+        with _registry_lock:
+            if match_id in _sessions:
+                continue
+        try:
+            req = CreateMatchRequest(**request)
+            session = _build_session(match_id, req)
+            if checkpoint:
+                restore_checkpoint(session.match, checkpoint)
+        except Exception as exc:  # noqa: BLE001 - una partida rota no frena el resto
+            logger.warning("Partida %s: no se pudo restaurar: %s", match_id, exc)
+            continue
+        session.request = request
+        with _registry_lock:
+            _sessions[match_id] = session
+        log_event(logger, "match.restored", match_id=match_id,
+                  hand=getattr(session.match, "hand_number", 0))
+        session.thread.start()
+
+
+@app.post("/matches", status_code=201)
+def create_match(req: CreateMatchRequest):
+    expected = 2 if req.mode == "1v1" else 4 if req.mode == "2v2" else None
+    if expected is None:
+        raise HTTPException(status_code=422, detail="mode debe ser 1v1 o 2v2")
+    if len(req.players) != expected:
+        raise HTTPException(status_code=422,
+                            detail=f"{req.mode} requiere {expected} jugadores")
+    if req.target_score not in (15, 30):
+        raise HTTPException(status_code=422, detail="target_score debe ser 15 o 30")
+    names = [p.name for p in req.players]
+    if len(set(names)) != len(names):
+        raise HTTPException(status_code=422, detail="Nombres duplicados")
+    match_id = uuid.uuid4().hex[:12]
+    log_event(
+        logger,
+        "match.create.requested",
+        match_id=match_id,
+        mode=req.mode,
+        target=req.target_score,
+        engine=req.engine,
+        players=",".join(names),
+        step_mode=req.step_mode,
+    )
+
+    if req.step_mode and any(spec.kind != "agent" for spec in req.players):
+        raise HTTPException(
+            status_code=422,
+            detail="step_mode requiere que todos los jugadores sean kind=agent",
+        )
+
+    if req.team_bluff_levels is not None:
+        if req.mode != "2v2":
+            raise HTTPException(
+                status_code=422,
+                detail="team_bluff_levels solo está disponible en partidas 2v2",
+            )
+        if len(req.team_bluff_levels) != 2:
+            raise HTTPException(
+                status_code=422,
+                detail="team_bluff_levels requiere exactamente dos niveles",
+            )
+        invalid_team_level = next(
+            (level for level in req.team_bluff_levels
+             if level not in LLMController.BLUFF_LEVELS),
+            None,
+        )
+        if invalid_team_level is not None:
+            raise HTTPException(
+                status_code=422,
+                detail=f"bluff_level de equipo inválido: {invalid_team_level} "
+                       f"(válidos: {LLMController.BLUFF_LEVELS})",
+            )
+
+    session = _build_session(match_id, req)
+    store = get_store()
+    store.save_match(match_id, req.model_dump())
+    session.request = req.model_dump()
     with _registry_lock:
         _sessions[match_id] = session
     log_event(
         logger,
         "match.created",
         match_id=match_id,
-        agents=len(agent_configs),
-        web_players=len(web_controllers),
-        step_mode=step_gate is not None,
+        agents=len(session.agent_configs),
+        web_players=len(session.web_controllers),
+        step_mode=session.step_gate is not None,
     )
     session.thread.start()
 
@@ -1049,8 +1179,11 @@ def create_match(req: CreateMatchRequest):
 @app.get("/matches/{match_id}/state")
 def match_state(match_id: str,
                 player: Optional[str] = Query(default=None),
-                spectator: bool = Query(default=False)):
+                spectator: bool = Query(default=False),
+                x_seat_token: Optional[str] = Header(default=None)):
     session = get_session(match_id)
+    if player:
+        _require_seat(session, player, x_seat_token)
     if spectator and session.web_controllers:
         raise HTTPException(
             status_code=403,
@@ -1075,9 +1208,70 @@ def match_diagnostics(match_id: str):
     return diagnostic
 
 
-@app.post("/matches/{match_id}/actions")
-def post_action(match_id: str, req: ActionRequest):
+@app.post("/matches/{match_id}/advice")
+def suggest_action(match_id: str, req: AdviceRequest,
+                   x_seat_token: Optional[str] = Header(default=None)):
+    """Sugiere una opción legal usando únicamente el estado visible humano."""
     session = get_session(match_id)
+    _require_seat(session, req.player, x_seat_token)
+    controller = session.web_controllers.get(req.player)
+    if controller is None:
+        raise HTTPException(status_code=404, detail="Jugador humano inexistente")
+    context = controller.snapshot_advice_context(req.decision_id)
+    if context is None:
+        raise HTTPException(status_code=409, detail="La decisión ya cambió")
+    kind, options, call, visible = context
+    if visible is None or not options:
+        raise HTTPException(status_code=409, detail="La decisión ya cambió")
+
+    # Usa un proveedor real de la partida; nunca sustituye la configuración
+    # del usuario por un modelo fijo del servidor.
+    agent = next((config for config in session.agent_configs.values()
+                  if config.get("provider") not in (None, "mock")), None)
+    engine = session.engine_config if session.engine_config.get("provider") not in (None, "mock") else None
+    config = agent or engine
+    if config is None:
+        raise HTTPException(status_code=422, detail="No hay un LLM configurado para sugerencias")
+    provider = config["provider"]
+    model = config.get("model")
+    try:
+        client = build_llm_client(provider, model=model)
+        advisor = LLMController(req.player, client)
+        question = {
+            "offer": "¿Cantás envido o pasás?",
+            "action": "¿Qué acción hacés?",
+            "card": "¿Qué carta jugás? Elegí un índice de la mano actual.",
+            "response": f"¿Cómo respondés al canto '{call}'?",
+        }[kind]
+        include_envido = (kind == "offer" and any(o in ENVIDO_CALLS for o in options)) or (
+            kind == "action" and any(o in ENVIDO_CALLS for o in options)) or (
+            kind == "response" and call in ENVIDO_CALLS)
+        prompt = advisor._prompt(visible, question, include_envido=include_envido)
+        if kind == "card":
+            options = [str(index) for index in range(len(visible.hand_cards))]
+        choice = client.decide(prompt, options)
+    except (KeyError, ValueError, RuntimeError, OSError) as exc:
+        logger.warning("advice unavailable: %s", type(exc).__name__)
+        raise HTTPException(status_code=503, detail="El asesor LLM no está disponible") from exc
+
+    if controller.snapshot_advice_context(req.decision_id) is None:
+        raise HTTPException(status_code=409, detail="La decisión ya cambió")
+    if choice not in options or (getattr(client, "last_decision", None) or {}).get("source") == "fallback":
+        raise HTTPException(status_code=503, detail="El asesor LLM no pudo sugerir una opción")
+    card = visible.hand_cards[int(choice)] if kind == "card" else None
+    return {
+        "decision_id": req.decision_id,
+        "provider": provider,
+        "choice": choice,
+        "card": _card_out(card) if card else None,
+    }
+
+
+@app.post("/matches/{match_id}/actions")
+def post_action(match_id: str, req: ActionRequest,
+                x_seat_token: Optional[str] = Header(default=None)):
+    session = get_session(match_id)
+    _require_seat(session, req.player, x_seat_token)
     log_event(
         logger,
         "http.action.received",
@@ -1199,13 +1393,15 @@ def post_step(match_id: str, req: Optional[StepRequest] = None):
 
 
 @app.post("/matches/{match_id}/senas", status_code=201)
-def post_sena(match_id: str, req: SenaRequest):
+def post_sena(match_id: str, req: SenaRequest,
+              x_seat_token: Optional[str] = Header(default=None)):
     """Señas efímeras compañero→compañero (reglas-v2.md §4).
 
     Se entregan una sola vez: aparecen en el próximo GET /state del
     receptor (campo `you.sena_recibida`) y se eliminan.
     """
     session = get_session(match_id)
+    _require_seat(session, req.de, x_seat_token)
     teams = {p.name: p.team.name for p in session.match.players}
     if req.de not in teams or req.para not in teams:
         raise HTTPException(status_code=404, detail="Jugador inexistente")
@@ -1229,6 +1425,21 @@ def post_sena(match_id: str, req: SenaRequest):
         signal=req.sena,
     )
     return {"ok": True, "de": req.de, "para": req.para, "sena": req.sena}
+
+
+# Webapp compilada (npm run build) servida desde la misma API para deploy en un
+# solo puerto. Se registra al final para no tapar las rutas de la API.
+_WEBAPP_DIST = Path(__file__).resolve().parent.parent / "webapp" / "dist"
+if _WEBAPP_DIST.is_dir():
+    from fastapi.responses import FileResponse
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def webapp(path: str):
+        file = (_WEBAPP_DIST / path).resolve()
+        if path and file.is_file() and file.is_relative_to(_WEBAPP_DIST):
+            return FileResponse(file)
+        # Fallback SPA: rutas de cliente como /mesa?match=... cargan index.html.
+        return FileResponse(_WEBAPP_DIST / "index.html")
 
 
 if __name__ == "__main__":

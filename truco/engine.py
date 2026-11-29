@@ -87,9 +87,13 @@ class Player:
                                 if teammate else None),
             played_by_opponents=[self._masked(p.played, p.face_down) for p in opponents],
             my_team_score=self.team.score if self.team else 0,
-            opponent_team_score=match.players[0].team.score if (self.team and match.players[0].team != self.team) else 0,
+            opponent_team_score=next(
+                (team.score for team in match.teams if team is not self.team), 0
+            ),
             pending_call=pending_call,
             call_history=list(history),
+            target_score=match.target_score,
+            my_team_is_mano=match.mano_team is self.team,
         )
 
 
@@ -113,6 +117,10 @@ class Match:
         self.rng = rng or random.Random()
         self.mano_index = 0  # índice del jugador "mano" en self.players
         self.hand_log: List[str] = []
+        # Cartas públicas de manos anteriores, conservadas antes de cada reparto.
+        self.played_history: List[dict] = []
+        self.game_events: List[dict] = []
+        self.hand_number = 0
         self.winner_team: Optional[Team] = None  # primero en alcanzar el objetivo
         # Puntos de arbitraje inyectables (docs/llm-engine.md): por default el
         # cálculo determinista de cards.py/envido.py; LLMEngine los reemplaza
@@ -122,11 +130,27 @@ class Match:
         self._envido_value: Callable[[List[Card]], int] = envido_fn or best_envido
 
     def _trace(self, event: str, **fields) -> None:
+        if event == "engine.hand.start":
+            self.hand_number += 1
+        if event in {
+            "engine.hand.start", "engine.hand.end", "engine.card.played",
+            "engine.round.end", "engine.score.awarded", "engine.fold",
+            "engine.envido.start", "engine.envido.response",
+            "engine.truco.start", "engine.truco.response",
+            "engine.flor.start", "engine.flor.response",
+            "engine.match.end",
+        }:
+            self.game_events.append({
+                "id": len(self.game_events) + 1,
+                "hand": self.hand_number,
+                "type": event.removeprefix("engine."),
+                **fields,
+            })
         log_event(
             logger,
             event,
             match_id=getattr(self, "trace_id", None),
-            **fields,
+            **{key: value for key, value in fields.items() if key != "card"},
         )
 
     @property
@@ -135,7 +159,7 @@ class Match:
             return self.winner_team
         return next((t for t in self.teams if t.score >= self.target_score), None)
 
-    def _award(self, team: Team, points: int) -> None:
+    def _award(self, team: Team, points: int, reason: str) -> None:
         """Suma puntos registrando al primer equipo que alcanza el objetivo."""
         before = team.score
         team.score += points
@@ -145,6 +169,7 @@ class Match:
             points=points,
             before=before,
             after=team.score,
+            reason=reason,
         )
         if self.winner_team is None and team.score >= self.target_score:
             self.winner_team = team
@@ -157,6 +182,10 @@ class Match:
         return self.winner
 
     def _deal(self) -> None:
+        if any(p.played for p in self.players):
+            self.played_history.append({
+                p.name: list(zip(p.played, p.face_down)) for p in self.players
+            })
         deck = full_deck()
         self.rng.shuffle(deck)
         for p in self.players:
@@ -266,6 +295,7 @@ class Match:
                     "engine.card.played",
                     round=round_no + 1,
                     player=p.name,
+                    card={"palo": card.palo, "numero": card.numero},
                     face_down=bool(tapada),
                     remaining=len(p.hand),
                 )
@@ -296,7 +326,9 @@ class Match:
         else:
             hand_winner = self._decide_hand_winner(results)
             winner_team = hand_winner.team if hand_winner else self.mano_team
-            self._award(winner_team, truco_points)
+            level_text = (truco_level or "la mano").replace("_", " ")
+            self._award(winner_team, truco_points,
+                        f"Ganó las bazas de {level_text}.")
             reason = "bazas"
 
         self._advance_mano()
@@ -358,7 +390,7 @@ class Match:
 
         Devuelve el jugador que se fue al mazo durante la fase, o None.
         """
-        envido_award: Optional[Tuple[Team, int]] = None
+        envido_award: Optional[Tuple[Team, int, str]] = None
         envido_called = False
         self._trace(
             "engine.first_phase.start",
@@ -393,8 +425,8 @@ class Match:
                 envido_award = self._resolve_envido_chain(p, act)
 
         if envido_award is not None:
-            team, pts = envido_award
-            self._award(team, pts)
+            team, pts, award_reason = envido_award
+            self._award(team, pts, award_reason)
         self._trace("engine.first_phase.end", envido_called=envido_called)
         return None
 
@@ -417,7 +449,7 @@ class Match:
 
     def _resolve_envido_chain(
         self, caller: Player, initial_level: str = "envido"
-    ) -> Tuple[Team, int]:
+    ) -> Tuple[Team, int, str]:
         """Cadena oficial de envido con acumulación (reglas-v2.md §1).
 
         Cada escalada implica querer el canto vigente: sus puntos quedan
@@ -463,7 +495,8 @@ class Match:
                     winner=ganador.name,
                     points=points,
                 )
-                return ganador, points
+                level_text = level.replace("_", " ")
+                return ganador, points, f"Ganó el {level_text} aceptado."
             if (resp in ENVIDO_ESCALATION
                     and ENVIDO_ESCALATION.index(resp) > idx_level):
                 accepted += ENVIDO_POINTS[level]
@@ -480,7 +513,8 @@ class Match:
                 winner=proposer_team.name,
                 points=points,
             )
-            return proposer_team, points
+            level_text = level.replace("_", " ")
+            return proposer_team, points, f"El rival no quiso el {level_text}."
 
     def _resolve_flor(self, singer: Player, order: List[Player]) -> None:
         """Resolución completa de la flor (reglas-v2.md §2)."""
@@ -488,7 +522,8 @@ class Match:
         rival_has_flor = any(has_flor(p.hand) for p in self.players
                              if p.team != singer.team)
         if not rival_has_flor:
-            self._award(singer.team, FLOR_POINTS)
+            self._award(singer.team, FLOR_POINTS,
+                        f"{singer.name} cantó flor y el rival no tenía flor.")
             return
 
         idx = order.index(singer)
@@ -505,27 +540,33 @@ class Match:
             response=resp,
         )
         if resp == "con_flor_quiero":
-            self._award(self._flor_winner(), CON_FLOR_QUIERO_POINTS)
+            self._award(self._flor_winner(), CON_FLOR_QUIERO_POINTS,
+                        "Ganó la flor aceptada.")
         elif resp == "contraflor":
             r = singer.controller.choose_call_response(
                 singer.visible_state(self, "contraflor", self.hand_log),
                 "contraflor")
             if r == "quiero":
-                self._award(self._flor_winner(), CONTRAFLOR_POINTS)
+                self._award(self._flor_winner(), CONTRAFLOR_POINTS,
+                            "Ganó la contraflor aceptada.")
             else:
-                self._award(defender.team, CONTRAFLOR_RECHAZADA_PTS)
+                self._award(defender.team, CONTRAFLOR_RECHAZADA_PTS,
+                            f"{singer.name} no quiso la contraflor.")
         elif resp == "contraflor_al_resto":
             r = singer.controller.choose_call_response(
                 singer.visible_state(self, "contraflor_al_resto", self.hand_log),
                 "contraflor_al_resto")
             if r == "quiero":
                 ganador = self._flor_winner()
-                self._award(ganador, self._faltante(ganador))
+                self._award(ganador, self._faltante(ganador),
+                            "Ganó la contraflor al resto aceptada.")
             else:
-                self._award(defender.team, CONTRAFLOR_RESTO_RECHAZADA_PTS)
+                self._award(defender.team, CONTRAFLOR_RESTO_RECHAZADA_PTS,
+                            f"{singer.name} no quiso la contraflor al resto.")
         else:
             # con_flor_me_achico (o respuesta desconocida): canta primero +3
-            self._award(singer.team, FLOR_POINTS)
+            self._award(singer.team, FLOR_POINTS,
+                        f"{defender.name} se achicó ante la flor de {singer.name}.")
 
     # -------------------------------------------------------------- truco
 
@@ -633,7 +674,16 @@ class Match:
             winner=opp_team.name,
             points=truco_points,
         )
-        self._award(opp_team, truco_points)
+        last_response = next((event for event in reversed(self.game_events)
+                              if event["hand"] == self.hand_number
+                              and event["type"] == "truco.response"), None)
+        if last_response and last_response.get("responder") == folded_by.name \
+                and last_response.get("response") == "no_quiero":
+            reason = (f"{folded_by.name} no quiso "
+                      f"{last_response['level'].replace('_', ' ')}.")
+        else:
+            reason = f"{folded_by.name} se fue al mazo."
+        self._award(opp_team, truco_points, reason)
 
     def _advance_mano(self) -> None:
         self.mano_index = (self.mano_index + 1) % len(self.players)

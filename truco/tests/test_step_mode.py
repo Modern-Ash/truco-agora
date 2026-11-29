@@ -90,7 +90,8 @@ def test_step_registra_el_canto_como_evento_durable():
     gate.open()
 
     assert controller.choose_action(None, ["envido", "falta_envido"]) == "falta_envido"
-    assert events == [{"type": "call", "player": "A", "call": "falta_envido"}]
+    assert events[0]["type"] == "agent_decision"
+    assert events[-1] == {"type": "call", "player": "A", "call": "falta_envido"}
 
 
 def test_step_registra_la_respuesta_al_canto():
@@ -102,12 +103,13 @@ def test_step_registra_la_respuesta_al_canto():
     gate.open()
 
     assert controller.choose_call_response(None, "truco") == "quiero"
-    assert events == [{
+    assert events[0]["type"] == "agent_decision"
+    assert events[-1] == {
         "type": "call_response",
         "player": "B",
         "call": "truco",
         "response": "quiero",
-    }]
+    }
 
 
 def test_snapshot_pending_step_conserva_el_canto():
@@ -128,6 +130,9 @@ def test_snapshot_table_events_conserva_orden_e_identidad():
     session._table_event_generation = 0
     session._table_event_lock = threading.Lock()
     session._table_events = deque(maxlen=24)
+    session._last_agent_decision = None
+    session._progress_lock = threading.Lock()
+    session.id = "test"
 
     session.record_table_event({"type": "call", "player": "A", "call": "envido"})
     session.record_table_event({

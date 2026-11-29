@@ -1,12 +1,19 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Hand from "./Hand.jsx";
-import Actions from "./Actions.jsx";
+import Actions, { actionLabel } from "./Actions.jsx";
+import InviteDialog from "./InviteDialog.jsx";
 import Scoreboard from "./Scoreboard.jsx";
 import Spinner from "./Spinner.jsx";
-import { createMatch, getState, postAction, postSena, postStep } from "../api.js";
+import { createMatch, getAdvice, getState, postAction, postSena, postStep } from "../api.js";
 import SpanishCard, { CardBack } from "./SpanishCard.jsx";
 import { teamDisplayName, winnerDisplayName } from "../teamNames.js";
 import { playTableSound } from "../tableAudio.js";
+import { matchConfigKey, spectatorKey } from "../matchStorage.js";
+
+// En la mesa cada vuelta de cartas se nombra "primera/segunda/tercera" (el
+// reglamento la llama baza): evita confundirla con la "mano".
+const VUELTAS = ["Primera", "Segunda", "Tercera"];
+const vueltaLabel = (round) => VUELTAS[round - 1] || `Vuelta ${round}`;
 
 const SENAS = ["guiño", "lengua", "ceja", "beso", "suspiro"];
 
@@ -153,13 +160,109 @@ function playerDomKey(name) {
   return encodeURIComponent(name);
 }
 
+const nivelTexto = (level) => level.replaceAll("_", " ");
+
+// Resume una mano terminada a partir de sus eventos: quién se llevó la mano y
+// por qué sumó cada equipo. `score.awarded` no dice su origen, así que se
+// infiere del último canto o jugada que lo precede dentro de la mano.
+function handSummary(events, hand) {
+  const awards = [];
+  let source = null;
+  let trucoLevel = null;
+  let folded = null;
+  for (const event of events) {
+    if (event.hand !== hand) continue;
+    if (event.type.startsWith("envido.")) source = "envido";
+    else if (event.type.startsWith("flor.")) source = "flor";
+    else if (event.type === "truco.response" && event.response === "quiero") {
+      trucoLevel = event.level;
+      source = "truco";
+    } else if (event.type === "truco.response" && event.response === "no_quiero") {
+      source = `no quiso ${nivelTexto(event.level)}`;
+    } else if (event.type === "fold") {
+      // El motor también registra `fold` al rechazar un truco: se conserva el "no quiso".
+      folded = event.player;
+      if (!source?.startsWith("no quiso")) source = "mazo";
+    } else if (["card.played", "round.end", "truco.start"].includes(event.type)) {
+      if (source === "envido" || source === "flor" || source === null) source = "truco";
+    } else if (event.type === "score.awarded") {
+      const label = source === "envido" || source === "flor"
+        ? source
+        : source === "mazo"
+          ? `${folded} se fue al mazo`
+          : source?.startsWith("no quiso")
+            ? source
+            : trucoLevel ? nivelTexto(trucoLevel) : "la mano";
+      awards.push({ team: event.team, points: event.points, label,
+                    reason: event.reason || null });
+    }
+  }
+  const end = events.find((event) => event.type === "hand.end" && event.hand === hand);
+  const scores = (end?.scores || "")
+    .split(",")
+    .filter(Boolean)
+    .map((pair) => {
+      const i = pair.lastIndexOf(":");
+      return { team: pair.slice(0, i), score: Number(pair.slice(i + 1)) };
+    });
+  const handAward = [...awards].reverse().find((a) => a.label !== "envido" && a.label !== "flor");
+  return { hand, winner: handAward?.team ?? null, awards, scores };
+}
+
+function handSummaryText({ hand, winner, awards, scores }) {
+  const head = winner ? `Mano ${hand}: gana ${winner}.` : `Mano ${hand} terminada.`;
+  const detail = awards
+    .map((a) => `${a.team} +${a.points} (${a.label})`)
+    .join(" · ");
+  const tally = scores.map((s) => `${s.team} ${s.score}`).join(" – ");
+  return [head, detail, tally && `Van ${tally}.`].filter(Boolean).join(" ");
+}
+
+function gameEventText(event, events = []) {
+  switch (event.type) {
+    case "hand.start": return `Empieza la mano ${event.hand}. Mano: ${event.mano}.`;
+    case "hand.end": return handSummaryText(handSummary(events, event.hand));
+    case "card.played": return event.card?.tapada
+      ? `${event.player} tiró una carta boca abajo.`
+      : `${event.player} tiró el ${event.card?.numero} de ${event.card?.palo}.`;
+    case "round.end": return event.winner
+      ? `${vueltaLabel(event.round)}: gana ${event.winner}.`
+      : `${vueltaLabel(event.round)}: parda.`;
+    case "score.awarded": return `${event.team} suma ${event.points} ${event.points === 1 ? "punto" : "puntos"} (${event.after}).${event.reason ? ` ${event.reason}` : ""}`;
+    case "envido.start":
+    case "truco.start": return `${event.caller} cantó ${event.level.replaceAll("_", " ")}.`;
+    case "envido.response":
+    case "truco.response": return `${event.responder} respondió ${event.response.replaceAll("_", " ")}.`;
+    case "flor.start": return `${event.singer} cantó flor.`;
+    case "flor.response": return `${event.defender} respondió ${event.response.replaceAll("_", " ")}.`;
+    case "fold": return `${event.player} se fue al mazo.`;
+    case "match.end": return `Terminó el chico. Ganó ${event.winner}.`;
+    default: return null;
+  }
+}
+
+function emptyTableMessage(state) {
+  const events = state.game_events || [];
+  const currentHand = [...events].reverse().find((event) => event.type === "hand.start")?.hand;
+  const handEvents = events.filter((event) => event.hand === currentHand);
+  const lastAward = [...handEvents].reverse().find((event) => event.type === "score.awarded");
+  const envido = handEvents.some((event) => event.type === "envido.start");
+  if (lastAward && envido) {
+    return `${lastAward.team} sumó ${lastAward.points} por envido. Todavía no se tiraron cartas.`;
+  }
+  return "Todavía no se tiraron cartas en esta mano.";
+}
+
 export default function Table({ state: propState, matchId, seat }) {
   const [state, setState] = useState(propState);
   const [busy, setBusy] = useState(false);
   const [tapada, setTapada] = useState(false);
   const [senaAbierta, setSenaAbierta] = useState(false);
   const [toast, setToast] = useState(null);
+  const [handResult, setHandResult] = useState(null);
+  const [inviteOpen, setInviteOpen] = useState(false);
   const [actionError, setActionError] = useState(null);
+  const [advice, setAdvice] = useState(null);
   const [autoPlay, setAutoPlay] = useState(() => seat == null);
   const [autoDelay, setAutoDelay] = useState(2000);
   const [stepping, setStepping] = useState(false);
@@ -170,9 +273,7 @@ export default function Table({ state: propState, matchId, seat }) {
   const [soundEnabled, setSoundEnabled] = useState(
     () => localStorage.getItem(TABLE_SOUND_KEY) === "1"
   );
-  const [historial, setHistorial] = useState([]);
-  const [historialAbierto, setHistorialAbierto] = useState(false);
-  const prevRef = useRef(null);
+  const historialRef = useRef(null);
   const stepModeSeenRef = useRef(Boolean(propState?.step_mode || propState?.pending_step));
   const dealtHandRef = useRef(null);
   const dealTimerRef = useRef(null);
@@ -230,54 +331,23 @@ export default function Table({ state: propState, matchId, seat }) {
     }
   }, [dealPhase, soundEnabled]);
 
-  // Historial de jugadas: se arma por diff entre polls sucesivos (la API no
-  // expone un log de eventos), para poder verificar a ojo que la secuencia
-  // de la mano coincide con las reglas oficiales. Se espeja por console.log
-  // para inspección fuera de la UI.
   useEffect(() => {
-    const prev = prevRef.current;
-    prevRef.current = propState;
-    if (!prev || !propState) return;
-    const entradas = [];
-    const todos = [
-      ...(propState.you ? [propState.you] : []),
-      ...(propState.others || []),
-    ];
-    const todosPrev = [
-      ...(prev.you ? [prev.you] : []),
-      ...(prev.others || []),
-    ];
-    for (const jugador of todos) {
-      const antes = todosPrev.find((p) => p.name === jugador.name);
-      const nuevas = (jugador.played || []).length - (antes?.played?.length || 0);
-      if (nuevas > 0) {
-        const cartas = jugador.played.slice(-nuevas);
-        for (const c of cartas) {
-          entradas.push(
-            c.tapada
-              ? `${jugador.name} jugó una carta boca abajo`
-              : `${jugador.name} jugó ${c.numero} de ${c.palo}`
-          );
-        }
-      }
-    }
-    if (propState.call_vigente && propState.call_vigente !== prev.call_vigente) {
-      entradas.push(`Se cantó: ${propState.call_vigente}`);
-    }
-    for (const t of propState.teams || []) {
-      const antes = (prev.teams || []).find((p) => p.name === t.name);
-      if (antes && t.score !== antes.score) {
-        entradas.push(`${teamDisplayName(t)} pasa a ${t.score} puntos`);
-      }
-    }
-    if (propState.winner && propState.winner !== prev.winner) {
-      entradas.push(`🏆 Ganó ${winnerDisplayName(propState.teams, propState.winner)}`);
-    }
-    if (entradas.length) {
-      entradas.forEach((e) => console.log("[truco]", e));
-      setHistorial((h) => [...h, ...entradas].slice(-80));
-    }
-  }, [propState]);
+    if (historialRef.current) historialRef.current.scrollTop = historialRef.current.scrollHeight;
+  }, [state.game_events?.length]);
+
+  // Cartel con el resultado de cada mano recién terminada. La primera carga
+  // solo marca lo ya visto: abrir una partida en curso no repite el cartel.
+  const lastHandEndRef = useRef(undefined);
+  useEffect(() => {
+    const events = state.game_events || [];
+    const lastEnd = [...events].reverse().find((event) => event.type === "hand.end");
+    const seen = lastHandEndRef.current;
+    lastHandEndRef.current = lastEnd?.id ?? null;
+    if (seen === undefined || !lastEnd || lastEnd.id === seen) return undefined;
+    setHandResult(handSummary(events, lastEnd.hand));
+    const t = setTimeout(() => setHandResult(null), 6000);
+    return () => clearTimeout(t);
+  }, [state.game_events]);
 
   const pendingStep = state.pending_step;
   if (state.step_mode || pendingStep) stepModeSeenRef.current = true;
@@ -339,11 +409,37 @@ export default function Table({ state: propState, matchId, seat }) {
   const myTurn = Boolean(
     you?.pending && state.turn === seat && !state.finished
   );
+  const adviceDecisionId = myTurn ? you.pending.id : null;
+
+  useEffect(() => {
+    if (!adviceDecisionId || !seat) {
+      setAdvice(null);
+      return undefined;
+    }
+    let active = true;
+    setAdvice({ id: adviceDecisionId, loading: true });
+    getAdvice(matchId, seat, adviceDecisionId)
+      .then((result) => {
+        if (active && result.decision_id === adviceDecisionId) {
+          setAdvice({ id: adviceDecisionId, ...result });
+        }
+      })
+      .catch((error) => {
+        if (active) setAdvice({ id: adviceDecisionId,
+                                unconfigured: error.status === 422,
+                                unavailable: error.status !== 409 });
+      });
+    return () => { active = false; };
+  }, [matchId, seat, adviceDecisionId]);
 
   const others = state.others || [];
   const partner =
     you && others.find((o) => o.team === you.team);
   const rivals = others.filter((o) => !you || o.team !== you.team);
+  // Asientos humanos de la mesa: con más de uno tiene sentido invitar.
+  const humanSeats = [...(you ? [you] : []), ...others]
+    .filter((player) => !player.agent)
+    .map((player) => player.name);
 
   async function send(payload) {
     if (busy) return;
@@ -353,10 +449,19 @@ export default function Table({ state: propState, matchId, seat }) {
       const next = await getState(matchId, seat);
       setState((current) => preserveEngineConfig(current, next));
     } catch (e) {
-      // Un error HTTP (e.status) es una respuesta real del backend rechazando
-      // la jugada (422/409): se le avisa al usuario. Sin status es un fallo
-      // de red transitorio; el polling ya se encarga de reponer el estado.
-      if (e.status) setActionError(e.message);
+      // Un 409 suele indicar que el poll mostró por un instante una decisión
+      // que acaba de cambiar. Releer el estado evita mostrar un error de cola
+      // al jugador cuando la mesa ya avanzó.
+      if (e.status === 409) {
+        try {
+          const next = await getState(matchId, seat);
+          setState((current) => preserveEngineConfig(current, next));
+        } catch {
+          // El polling regular reintentará.
+        }
+      } else if (e.status) {
+        setActionError(e.message);
+      }
     } finally {
       setBusy(false);
     }
@@ -366,16 +471,6 @@ export default function Table({ state: propState, matchId, seat }) {
     if (!myTurn || busy) return;
     send({ action: "play_card", card, tapada });
     setTapada(false); // la jugada boca abajo es por única vez
-  }
-
-  async function copiarInvitacion() {
-    const link = `${window.location.origin}/mesa?match=${matchId}`;
-    try {
-      await navigator.clipboard.writeText(link);
-    } catch {
-      /* portapapeles no disponible: el link igual queda visible abajo */
-    }
-    setToast("Invitación copiada");
   }
 
   async function mandarSena(sena) {
@@ -394,7 +489,14 @@ export default function Table({ state: propState, matchId, seat }) {
     } catch {
       /* sin config previa */
     }
-    if (cfg) {
+    if (!cfg) {
+      // Spectators and guests may not have the creator's local config. Keep
+      // the action useful by taking them to the lobby instead of silently
+      // swallowing the click.
+      window.location.href = "/";
+      return;
+    }
+    try {
       const data = await createMatch({
         mode: cfg.mode,
         target_score: cfg.target_score,
@@ -420,13 +522,25 @@ export default function Table({ state: propState, matchId, seat }) {
         flor_enabled: cfg.flor_enabled,
         step_mode: cfg.players.every((player) => player.kind === "agent"),
       });
+      // Una revancha debe conservar el contexto que hacía usable la partida
+      // original. En particular, dos agentes vuelven a abrirse como espectador
+      // y la vista puede recuperar proveedor/modelo sin depender del match viejo.
+      localStorage.setItem("truco:lastConfig", JSON.stringify(cfg));
+      localStorage.setItem(matchConfigKey(data.match_id), JSON.stringify(cfg));
+      if (cfg.players.every((player) => player.kind === "agent")) {
+        localStorage.setItem(spectatorKey(data.match_id), "1");
+      }
       window.location.href = `/mesa?match=${data.match_id}`;
+    } catch (error) {
+      setActionError(
+        `No se pudo iniciar la revancha: ${error?.message || "error de conexión"}`
+      );
     }
   }
 
   return (
     <main
-      className="mesa mesa-bg game-screen flex min-h-screen flex-col"
+      className={`mesa mesa-bg game-screen flex min-h-screen flex-col ${you ? "player-game-layout" : ""} ${handResult ? "player-game-layout--result" : ""}`}
       data-testid="mesa"
     >
       {!state.finished && you && state.turn && (
@@ -459,6 +573,45 @@ export default function Table({ state: propState, matchId, seat }) {
               ? "¡Tu turno! Jugá una carta o cantá algo."
               : state.turn ? `Turno de ${state.turn}` : "Preparando siguiente jugada…"}
           </div>
+        </div>
+      )}
+
+      {inviteOpen && (
+        <InviteDialog
+          matchId={matchId}
+          seats={humanSeats}
+          claimedSeats={state.claimed_seats}
+          onClose={() => setInviteOpen(false)}
+        />
+      )}
+
+      {handResult && (
+        <div
+          className="hand-result glass-panel animate-jugar"
+          role="status"
+          aria-live="polite"
+          data-testid="resultado-mano"
+        >
+          <p className="hand-result__title">
+            {handResult.winner
+              ? `Mano ${handResult.hand}: gana ${handResult.winner}`
+              : `Mano ${handResult.hand} terminada`}
+          </p>
+          <div className="hand-result__detail">
+            {handResult.awards.map((a, i) => (
+              <span key={i}>
+                <strong>{a.team}</strong> +{a.points} {a.points === 1 ? "punto" : "puntos"} · {a.label}
+                {a.reason && <small className="hand-result__reason">{a.reason}</small>}
+              </span>
+            ))}
+          </div>
+          {handResult.scores.length > 0 && (
+            <p className="hand-result__score">
+              Van {handResult.scores.map((s) => `${s.team} ${s.score}`).join(" – ")}
+            </p>
+          )}
+          <button type="button" className="hand-result__close" aria-label="Cerrar resultado de mano"
+                  onClick={() => setHandResult(null)}>×</button>
         </div>
       )}
 
@@ -497,8 +650,7 @@ export default function Table({ state: propState, matchId, seat }) {
         />
       ) : (
         <div
-          className="paño game-shell game-player-stage relative flex flex-1 flex-col overflow-hidden
-                     items-center justify-center gap-4 py-2"
+          className={`paño game-shell game-player-stage ${others.length === 1 ? "game-player-stage--duel" : ""} relative flex flex-1 flex-col overflow-hidden items-center justify-center gap-4 py-2`}
         >
         <div className="player-table-scoreboard" data-testid="table-scoreboard">
           <Scoreboard
@@ -543,19 +695,22 @@ export default function Table({ state: propState, matchId, seat }) {
           >
             <div
               className="bazas glass-panel flex min-w-[280px] flex-col gap-3
-                         rounded-xl px-5 py-4"
+                         rounded-xl px-4 py-4"
             >
               <span className="baza-titulo text-center text-[0.62rem] font-bold
                                 uppercase tracking-widest text-crema/40">
-                Baza actual
+                Cartas en la mesa
               </span>
-              {rivals.map((r) => (
-                <BazaRow key={r.name} name={r.name} cards={r.played} />
-              ))}
-              {partner && (
-                <BazaRow name={partner.name} cards={partner.played} />
+              <div className="grid grid-cols-2 gap-2" data-testid="player-trick">
+                {[...rivals, ...(partner ? [partner] : []), you].map((player) => (
+                  <PlayedCardsSpot key={player.name} player={player} cards={player.played || []} />
+                ))}
+              </div>
+              {[you, ...others].every((player) => (player.played || []).length === 0) && (
+                <p className="text-center text-xs text-crema/60" data-testid="empty-table-explanation">
+                  {emptyTableMessage(state)}
+                </p>
               )}
-              <BazaRow name={you.name} cards={you.played} own />
             </div>
           </div>
 
@@ -577,58 +732,101 @@ export default function Table({ state: propState, matchId, seat }) {
         {you && (
           <div
             className={
-              "mi-zona flex flex-col items-center gap-2 " +
+              "mi-zona relative flex flex-col items-center gap-2 " +
               (state.mano === seat ? "player-own-zone--mano" : "")
             }
             data-testid="mi-zona"
           >
             <div className="quien text-base text-crema">
+              <PlayerKindIcon player={you} />
               <strong>{seat}</strong>
               {state.mano === seat && <span className="chip inline-block ml-1.5 rounded-full bg-oro/20 border border-oro/50 px-2 py-0.5 text-[0.62rem] font-bold uppercase tracking-wide text-oro">MANO</span>}
               {myTurn && <span className="chip turno inline-block ml-1.5 rounded-full bg-teal/20 border border-teal/50 px-2 py-0.5 text-[0.62rem] font-bold uppercase tracking-wide text-teal animate-pulso">TU TURNO</span>}
+              {humanSeats.length > 1 && (
+                <button
+                  type="button"
+                  data-testid="abrir-invitacion"
+                  onClick={() => setInviteOpen(true)}
+                  className="ml-2 inline-flex items-center gap-1 rounded-full border border-oro/50
+                             bg-oro/15 px-2.5 py-0.5 text-[0.7rem] font-bold text-oro hover:bg-oro/25"
+                >
+                  ✉ Invitar
+                </button>
+              )}
             </div>
             <AgentIdentity player={you} />
-            {state.call_vigente && !state.finished && (
-              <p
-                className="banner-canto glass-panel flex items-center gap-2 rounded-full
-                           border-violeta/40! px-4 py-1.5 text-sm text-violeta
-                           shadow-[0_0_20px_rgba(168,85,247,0.18)]"
-                data-testid="banner-canto"
-              >
-                <span className="inline-block h-1.5 w-1.5 rounded-full bg-violeta animate-pulso-violeta" />
-                {bannerTexto(state, seat)}
-              </p>
-            )}
             {you.pending ? (
-              <Actions pending={you.pending} onAction={(p) => send(p)} />
+              <section
+                className="decision-panel glass-panel flex w-full max-w-xl flex-col items-center
+                           gap-3 rounded-2xl px-5 py-4 text-center"
+                data-testid="panel-decision"
+                aria-labelledby="decision-titulo"
+              >
+                <div className="flex flex-col items-center gap-0.5">
+                  <h3 id="decision-titulo" className="decision-panel__titulo font-serif-display text-lg font-bold text-crema" data-testid="banner-canto">
+                    {decisionPrompt(you.pending).title}
+                  </h3>
+                  <p className="text-xs text-crema/60">{decisionPrompt(you.pending).hint}</p>
+                </div>
+                <Actions
+                  pending={you.pending}
+                  onAction={(p) => send(p)}
+                  suggested={!advice?.loading && advice?.id === adviceDecisionId ? advice?.choice : null}
+                />
+              </section>
             ) : myTurn ? (
               <p className="text-crema">Es tu turno: jugá una carta.</p>
             ) : (
               !state.finished && (
                 <div className="flex flex-col items-center gap-1.5">
-                  <p className="text-sm italic text-crema/70" data-testid="esperando">
+                  {state.call_vigente && (
+                    <p
+                      className="banner-canto glass-panel flex items-center gap-2 rounded-full
+                                 border-violeta/40! px-4 py-1.5 text-sm text-violeta
+                                 shadow-[0_0_20px_rgba(168,85,247,0.18)]"
+                      data-testid="banner-canto"
+                    >
+                      <span className="inline-block h-1.5 w-1.5 rounded-full bg-violeta animate-pulso-violeta" />
+                      {bannerTexto(state, seat)}
+                    </p>
+                  )}
+                  <p className="flex items-center gap-2 text-sm italic text-crema/70" data-testid="esperando" role="status">
+                    <Spinner testId="player-wait-spinner" />
                     Esperando a {state.turn || "que se resuelva la jugada"}…
                   </p>
-                  <p className="text-xs text-crema/45">
-                    ¿Jugás los dos asientos vos? Abrí la invitación en otra
-                    pestaña de incógnito y elegí "{state.turn}".
-                  </p>
-                  <button
-                    type="button"
-                    data-testid="copiar-invitacion"
-                    onClick={copiarInvitacion}
-                    className="glass-panel rounded-full px-3 py-1 text-xs text-teal
-                               transition hover:border-teal/40!"
-                  >
-                    Copiar invitación
-                  </button>
                 </div>
               )
             )}
+            {myTurn && !busy && adviceDecisionId && advice?.id === adviceDecisionId
+              && advice.unavailable && !advice.unconfigured && (
+              <small className="text-xs text-crema/50" data-testid="llm-advice-error">
+                El asesor no pudo responder. Podés jugar normalmente.
+              </small>
+            )}
+            {/* El globo de pensamiento solo aparece si hay algo que pensar: sin
+                asesor configurado no ocupa la mesa. */}
+            {myTurn && !busy && adviceDecisionId && advice?.id === adviceDecisionId
+              && (advice.loading || advice.choice) && (
+              <div className="llm-advice" data-testid="llm-advice" role="status" aria-live="polite">
+                <span className="llm-advice__spark" aria-hidden="true">💡</span>
+                {advice.loading ? (
+                  <><Spinner testId="advice-spinner" /> El asesor está pensando…</>
+                ) : advice.choice ? (
+                  <>
+                    <span className="llm-advice__label">Sugerencia de {advice.provider}</span>
+                    <strong>{advice.card
+                      ? `${advice.card.numero} de ${advice.card.palo}`
+                      : advice.choice === "jugar" ? "Jugar una carta" : actionLabel(advice.choice)}</strong>
+                    <small>Según tu mano, el marcador y las jugadas visibles. Vos decidís.</small>
+                  </>
+                ) : null}
+              </div>
+            )}
+            <Hand cards={you.hand} myTurn={myTurn} onPlay={playCard} />
             {myTurn && (
               <label
                 className="toggle-tapada inline-flex cursor-pointer items-center
-                           gap-1.5 text-sm text-crema"
+                           gap-1.5 text-xs text-crema/70"
                 data-testid="toggle-tapada"
               >
                 <input
@@ -636,46 +834,53 @@ export default function Table({ state: propState, matchId, seat }) {
                   checked={tapada}
                   onChange={(e) => setTapada(e.target.checked)}
                 />
-                Jugar boca abajo
+                Tirar la carta boca abajo
               </label>
             )}
-            <Hand cards={you.hand} myTurn={myTurn} onPlay={playCard} />
           </div>
         )}
       </div>
 
-      <div className="historial-dock fixed bottom-4 left-4 z-30 flex flex-col items-start gap-2">
-        <button
-          type="button"
-          data-testid="toggle-historial"
-          onClick={() => setHistorialAbierto((v) => !v)}
-          className="glass-panel rounded-full px-3 py-1.5 text-xs text-crema/70
-                     transition hover:border-teal/40! hover:text-teal"
-        >
-          📜 Historial {historialAbierto ? "▲" : "▼"} ({historial.length})
-        </button>
-        {historialAbierto && (
-          <div
-            className="historial glass-panel max-h-64 w-72 overflow-y-auto rounded-xl
-                       px-3 py-2 font-mono text-xs text-crema/80"
-            data-testid="historial"
-          >
-            {historial.length === 0 ? (
-              <p className="text-crema/40">Todavía no hay jugadas registradas.</p>
+      {you && (
+        <aside className="player-activity glass-panel" aria-label="Actividad de la partida">
+          <h2 className="player-activity__title">Actividad de la partida</h2>
+          {!state.finished && !myTurn && (
+            <p className="player-activity__status" role="status" data-testid="player-activity-status">
+              <Spinner testId="activity-spinner" />
+              {state.recovering
+                ? "Recuperando la partida…"
+                : state.turn
+                  ? `${state.turn} está decidiendo…`
+                  : "Resolviendo la jugada…"}
+            </p>
+          )}
+          <div ref={historialRef} className="player-activity__log" role="log" aria-live="polite" data-testid="historial">
+            {(state.game_events || []).length === 0 ? (
+              <p className="text-crema/50">Las jugadas aparecerán acá.</p>
             ) : (
-              historial
-                .slice()
-                .reverse()
-                .map((linea, i) => (
-                  <p key={i} className="mb-1 border-b border-glass-border/60 pb-1
-                                          last:mb-0 last:border-0 last:pb-0">
-                    {linea}
-                  </p>
-                ))
+              state.game_events.map((event) => (
+                <p key={event.id} className="player-activity__entry">
+                  <span className="player-activity__hand">M{event.hand}</span>
+                  <span className="player-activity__content">
+                    <span>{gameEventText(event, state.game_events)}</span>
+                    {event.type === "card.played" && event.card && (
+                      event.card.tapada ? (
+                        <CardBack className="spanish-card-back--played" testid={`history-card-${event.id}`} />
+                      ) : (
+                        <SpanishCard card={event.card} size="played" testid={`history-card-${event.id}`} />
+                      )
+                    )}
+                  </span>
+                </p>
+              ))
             )}
           </div>
-        )}
-      </div>
+          <details className="player-activity__hints">
+            <summary>Consejos para jugar</summary>
+            <p>Para jugar con otra persona desde su celular, tocá <strong>Invitar</strong> junto a tu nombre y que escanee el QR.</p>
+          </details>
+        </aside>
+      )}
 
       {toast && (
         <div
@@ -701,42 +906,83 @@ export default function Table({ state: propState, matchId, seat }) {
 
       {state.finished && (
         <div
-          className="overlay fixed inset-0 flex flex-col items-center justify-center
-                     gap-4 bg-base-deep/92 backdrop-blur-sm text-crema"
+          className="overlay fixed inset-0 z-50 flex items-center justify-center
+                     bg-base-deep/88 px-5 py-8 text-crema backdrop-blur-sm"
           data-testid="fin-partida"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="fin-partida-title"
         >
-          <h2 className="text-2xl font-bold">
-            {state.error
-              ? "Partida interrumpida"
-              : `🏆 Ganó ${winnerDisplayName(state.teams, state.winner)}`}
-          </h2>
-          {state.error && (
-            <p className="max-w-md px-5 text-center text-sm text-crema/65">
-              {state.error}
-            </p>
-          )}
-          <button
-            type="button"
-            onClick={revancha}
-            className="rounded-full bg-teal/20 border border-teal/50 px-8 py-2.5
-                       font-bold text-teal shadow-[0_0_24px_rgba(46,230,196,0.2)]
-                       transition hover:bg-teal/30"
-          >
-            Revancha
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              window.location.href = "/";
-            }}
-            className="rounded-full border border-crema/40 px-8 py-2.5 font-bold text-crema"
-          >
-            Lobby
-          </button>
+          <div className="relative z-10 flex w-full max-w-md flex-col items-center gap-4
+                          rounded-2xl border border-crema/15 bg-base/95 px-6 py-7
+                          text-center shadow-2xl shadow-black/60">
+            <h2 id="fin-partida-title" className="text-2xl font-bold">
+              {state.error
+                ? "Partida interrumpida"
+                : `🏆 Ganó ${winnerDisplayName(state.teams, state.winner)}`}
+            </h2>
+            {state.error && (
+              <p className="max-w-md text-sm text-crema/75">
+                {state.error}
+              </p>
+            )}
+            <div className="flex w-full flex-col gap-3 sm:flex-row sm:justify-center">
+              <button
+                type="button"
+                onClick={revancha}
+                className="min-h-11 flex-1 rounded-full border border-teal/70
+                           bg-teal/20 px-8 py-2.5 font-bold text-teal
+                           shadow-[0_0_24px_rgba(46,230,196,0.2)] transition
+                           hover:bg-teal/35 hover:shadow-[0_0_30px_rgba(46,230,196,0.32)]
+                           focus-visible:outline-2 focus-visible:outline-offset-2
+                           focus-visible:outline-teal"
+              >
+                Revancha
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  window.location.href = "/";
+                }}
+                className="min-h-11 flex-1 rounded-full border border-crema/55
+                           bg-crema/10 px-8 py-2.5 font-bold text-crema transition
+                           hover:bg-crema/20 focus-visible:outline-2
+                           focus-visible:outline-offset-2 focus-visible:outline-crema"
+              >
+                Lobby
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </main>
   );
+}
+
+// Pregunta y ayuda del panel de decisión, según lo que el motor espera.
+function decisionPrompt(pending) {
+  const options = pending.options || [];
+  const canCall = options.filter((o) => !["jugar", "irse_al_mazo"].includes(o));
+  switch (pending.decision) {
+    case "offer":
+      return options.includes("envido")
+        ? { title: "¿Querés cantar envido?", hint: "Cantá, pasá, o tirá una carta para seguir sin envido." }
+        : { title: "¿Cantás flor?", hint: "Si tenés flor, este es el momento de cantarla." };
+    case "response":
+      return {
+        title: `Te cantaron ${pending.call === "flor" ? "¡Flor!" : CALL_LABELS[pending.call] || actionLabel(pending.call)}`,
+        hint: "Elegí tu respuesta.",
+      };
+    case "card":
+      return { title: "Tirá una carta", hint: "Tocá la carta que querés jugar." };
+    default:
+      return {
+        title: "Tirá una carta",
+        hint: canCall.length
+          ? `Tocá una carta, o cantá ${canCall.map(actionLabel).join(" / ")} antes de tirar.`
+          : "Tocá la carta que querés jugar.",
+      };
+  }
 }
 
 function bannerTexto(state, seat) {
@@ -1208,7 +1454,7 @@ function SpectatorTrick({
             <span className="truncate">{waitStatus}</span>
           </>
         ) : (
-          <>Baza en juego {trickNumber > 0 && <span>· {trickNumber}.ª</span>}</>
+          <>{trickNumber > 0 ? `En juego: ${vueltaLabel(trickNumber).toLowerCase()}` : "En juego"}</>
         )}
       </h3>
       <div className={`spectator-trick__grid grid h-full grid-cols-2 gap-2 ${columns}`}>
@@ -1437,6 +1683,7 @@ function SpectatorTeam({ team, mano, turn, side }) {
               }
             >
             <header className="spectator-player-header flex min-w-0 flex-nowrap items-center justify-center gap-1.5">
+              <PlayerKindIcon player={player} />
               <h3
                 className="spectator-player-name min-w-0 flex-1 truncate font-serif-display text-sm font-bold text-crema sm:text-base"
                 data-testid={`spectator-player-name-${player.name}`}
@@ -1506,6 +1753,37 @@ function SpectatorCard({ card, playerName, index }) {
   );
 }
 
+// Ícono junto al nombre: persona para humanos, robot para agentes LLM.
+function PlayerKindIcon({ player }) {
+  const llm = Boolean(player?.agent);
+  const label = llm ? "Agente LLM" : "Humano";
+  return (
+    <span
+      className={`player-kind player-kind--${llm ? "llm" : "humano"}`}
+      role="img"
+      aria-label={label}
+      title={label}
+      data-testid={`player-kind-${player?.name}`}
+    >
+      {llm ? (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2v3" />
+          <circle cx="12" cy="2" r="1" />
+          <rect x="4" y="6" width="16" height="13" rx="3.5" />
+          <circle cx="9" cy="12" r="1.6" />
+          <circle cx="15" cy="12" r="1.6" />
+          <path d="M9 16h6M2 11v4M22 11v4" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="8" r="4" />
+          <path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" />
+        </svg>
+      )}
+    </span>
+  );
+}
+
 function AgentIdentity({ player, className = "" }) {
   if (!player.agent) return null;
   const bluffLevel = player.agent.bluff_level;
@@ -1554,6 +1832,7 @@ function PlayerSlot({ player, isMano, isTurn, side, dataTestid,
         className="nombre-jugador flex min-w-0 items-center gap-1.5 text-[0.95rem] text-crema"
         title={player.name}
       >
+        <PlayerKindIcon player={player} />
         <span className="min-w-0 flex-1 truncate font-semibold">{player.name}</span>
         {isMano && <span className="chip inline-block ml-1.5 rounded-full bg-oro/20 border border-oro/50 px-2 py-0.5 text-[0.62rem] font-bold uppercase tracking-wide text-oro">MANO</span>}
         {isTurn && <span className="chip turno inline-block ml-1.5 rounded-full bg-teal/20 border border-teal/50 px-2 py-0.5 text-[0.62rem] font-bold uppercase tracking-wide text-teal animate-pulso">JUGANDO</span>}
@@ -1592,38 +1871,6 @@ function PlayerSlot({ player, isMano, isTurn, side, dataTestid,
           )}
         </div>
       )}
-    </div>
-  );
-}
-
-function BazaRow({ name, cards, own }) {
-  return (
-    <div className={`baza-row flex items-center gap-2 ${own ? "propia flex-row-reverse" : ""}`}>
-      <span
-        className={
-          "baza-nombre w-21 text-xs text-[#cfe6d5] " +
-          (own ? "text-left" : "text-right")
-        }
-      >
-        {name}
-      </span>
-      <div className="baza-cartas flex min-h-[44px] gap-1.5">
-        {(cards || []).map((c, i) =>
-          c.tapada ? (
-            <CardBack
-              key={i}
-              className="spanish-card-back--mini mini-carta tapada animate-jugar"
-            />
-          ) : (
-            <SpanishCard
-              key={i}
-              card={c}
-              size="mini"
-              className="mini-carta animate-jugar"
-            />
-          )
-        )}
-      </div>
     </div>
   );
 }

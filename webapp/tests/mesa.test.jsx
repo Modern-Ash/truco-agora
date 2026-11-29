@@ -3,12 +3,17 @@ import { render, screen, waitFor, within, fireEvent, act } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import Table from "../src/components/Table.jsx";
 import Mesa from "../src/Mesa.jsx";
-import { getState, postAction, postSena, postStep } from "../src/api.js";
-import { matchConfigKey, spectatorKey } from "../src/matchStorage.js";
+import { claimSeat, getAdvice, getState, postAction, postSena, postStep } from "../src/api.js";
+import { matchConfigKey, seatKey, spectatorKey } from "../src/matchStorage.js";
 import { playTableSound } from "../src/tableAudio.js";
 
 vi.mock("../src/api.js", () => ({
+  claimSeat: vi.fn(async (matchId, player) => {
+    localStorage.setItem(`truco:token:${matchId}:${player}`, "tok");
+    return "tok";
+  }),
   getState: vi.fn(),
+  getAdvice: vi.fn(),
   postAction: vi.fn(),
   postSena: vi.fn(),
   postStep: vi.fn(),
@@ -68,6 +73,33 @@ test("mesa muestra mano propia, rival y marcador integrado sin icono de mazo", (
   );
 });
 
+test("explica que el envido dio puntos antes de que se tiraran cartas", () => {
+  const st = estado1v1({
+    teams: [
+      { name: "Fede", score: 0, players: ["Fede"] },
+      { name: "Codexito", score: 2, players: ["Codexito"] },
+    ],
+    game_events: [
+      { id: 1, hand: 1, type: "hand.start", mano: "Fede" },
+      { id: 2, hand: 1, type: "envido.start", caller: "Fede", level: "envido" },
+      { id: 3, hand: 1, type: "envido.response", responder: "Codexito", response: "quiero" },
+      { id: 4, hand: 1, type: "score.awarded", team: "Codexito", points: 2, after: 2 },
+    ],
+  });
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+  expect(screen.getByTestId("empty-table-explanation")).toHaveTextContent(
+    "Codexito sumó 2 por envido. Todavía no se tiraron cartas."
+  );
+});
+
+test("oculta la explicación de mesa vacía cuando aparece una carta", () => {
+  const st = estado1v1();
+  st.others[0].played = [{ palo: "espada", numero: 1 }];
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+  expect(screen.queryByTestId("empty-table-explanation")).not.toBeInTheDocument();
+  expect(screen.getByTestId("played-card-Beto-0")).toHaveTextContent("1");
+});
+
 test("indica turno propio con chip MANO y resalta al que juega", () => {
   const st = estado1v1({ turn: "Ana", mano: "Ana" });
   st.you.pending = { decision: "action", options: ["jugar", "truco", "irse_al_mazo"], call: null };
@@ -82,6 +114,21 @@ test("banner de turno muestra '¡Tu turno!' cuando te toca a vos", () => {
   st.you.pending = { decision: "action", options: ["jugar"], call: null };
   render(<Table state={st} matchId="m1" seat="Ana" />);
   expect(screen.getByTestId("turn-banner")).toHaveTextContent("¡Tu turno!");
+});
+
+test("muestra consejo LLM de la decisión vigente sin jugar por el humano", async () => {
+  postAction.mockClear();
+  const st = estado1v1({ turn: "Ana" });
+  st.you.pending = { id: "turn-1", decision: "response", options: ["quiero", "no_quiero"], call: "truco" };
+  getAdvice.mockResolvedValue({ decision_id: "turn-1", provider: "codex", choice: "quiero", card: null });
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+  await waitFor(() => expect(screen.getByTestId("llm-advice")).toHaveTextContent("Quiero"));
+  expect(screen.getByTestId("banner-canto")).toHaveTextContent("Te cantaron Truco");
+  // La opción sugerida se marca en el botón mismo; las demás quedan igual.
+  expect(screen.getByTestId("accion-quiero")).toHaveClass("accion--sugerida");
+  expect(screen.getByTestId("accion-no_quiero")).not.toHaveClass("accion--sugerida");
+  expect(getAdvice).toHaveBeenCalledWith("m1", "Ana", "turn-1");
+  expect(postAction).not.toHaveBeenCalled();
 });
 
 test("banner de turno muestra el nombre del rival cuando no te toca a vos", () => {
@@ -103,6 +150,17 @@ test("muestra 'esperando a X' cuando no es tu turno y no hay decisión pendiente
   const st = estado1v1({ turn: "Beto" });
   render(<Table state={st} matchId="m1" seat="Ana" />);
   expect(screen.getByTestId("esperando")).toHaveTextContent("Esperando a Beto");
+});
+
+test("refresca la decisión cuando el servidor devuelve 409", async () => {
+  const st = estado1v1({ turn: "Ana" });
+  st.you.pending = { decision: "response", options: ["quiero", "no_quiero"], call: "envido" };
+  getState.mockResolvedValue(st);
+  postAction.mockRejectedValue(Object.assign(new Error("Decisión ya resuelta"), { status: 409 }));
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+  fireEvent.click(screen.getByTestId("accion-quiero"));
+  await waitFor(() => expect(getState).toHaveBeenCalledWith("m1", "Ana"));
+  expect(screen.queryByTestId("toast-error")).not.toBeInTheDocument();
 });
 
 test("no muestra banner de turno ni 'esperando' cuando la partida terminó", () => {
@@ -218,6 +276,40 @@ test("carta tapada del rival se muestra como dorso sin número", () => {
   expect(document.querySelector(".mini-carta.tapada")).toBeInTheDocument();
 });
 
+test("nombra cada vuelta como primera/segunda/tercera y no como baza", () => {
+  const st = estado1v1({
+    game_events: [
+      { id: 1, hand: 1, type: "round.end", round: 1, winner: "Beto" },
+      { id: 2, hand: 1, type: "round.end", round: 2, winner: null },
+    ],
+  });
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+  const history = screen.getByTestId("historial");
+  expect(history).toHaveTextContent("Primera: gana Beto.");
+  expect(history).toHaveTextContent("Segunda: parda.");
+  expect(history).not.toHaveTextContent("Baza");
+});
+
+test("muestra la secuencia de jugadas de manos anteriores sin abrir un panel", () => {
+  const st = estado1v1({
+    game_events: [
+      { id: 1, hand: 1, type: "card.played", player: "Ana", card: { palo: "oro", numero: 7 } },
+      { id: 2, hand: 1, type: "card.played", player: "Beto", card: { tapada: true } },
+      { id: 3, hand: 1, type: "score.awarded", team: "Ana", points: 2, after: 2 },
+    ],
+  });
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+  const history = screen.getByTestId("historial");
+  expect(history).toHaveTextContent("Ana tiró el 7 de oro.");
+  expect(history).toHaveTextContent("Beto tiró una carta boca abajo.");
+  expect(history).toHaveTextContent("Ana suma 2 puntos (2).");
+  expect(within(history).getByTestId("history-card-1")).toHaveAttribute("aria-label", "7 de Oro");
+  expect(within(history).getByTestId("history-card-2")).toHaveAttribute("aria-label", "Carta boca abajo");
+  expect(screen.getByText("Consejos para jugar")).toBeInTheDocument();
+  expect(screen.getByTestId("player-wait-spinner")).toBeInTheDocument();
+  expect(screen.getByTestId("mi-zona")).not.toHaveTextContent("¿Jugás los dos asientos vos?");
+});
+
 test("oferta de envido muestra botones Envido/Paso y envía respond", async () => {
   const user = userEvent.setup();
   const st = estado1v1({ call_vigente: "envido", turn: "Ana" });
@@ -226,7 +318,9 @@ test("oferta de envido muestra botones Envido/Paso y envía respond", async () =
   postAction.mockResolvedValue({});
   render(<Table state={st} matchId="m1" seat="Ana" />);
 
-  expect(screen.getByTestId("banner-canto")).toHaveTextContent("Envido");
+  // Nadie cantó todavía: la oferta pregunta, no anuncia un canto.
+  expect(screen.getByTestId("banner-canto")).toHaveTextContent("¿Querés cantar envido?");
+  expect(screen.getByTestId("banner-canto")).not.toHaveTextContent("cantado");
   await user.click(screen.getByTestId("accion-envido"));
   await waitFor(() =>
     expect(postAction).toHaveBeenCalledWith("m1", {
@@ -275,6 +369,16 @@ test("fin de partida muestra ganador y revancha", () => {
   getState.mockResolvedValue(st);
   render(<Table state={st} matchId="m1" seat="Ana" />);
   expect(screen.getByTestId("fin-partida")).toHaveTextContent("Ganó Ana");
+});
+
+test("acciones de fin de partida permanecen activas y enfocables", () => {
+  const st = estado1v1({ finished: true, winner: "Equipo 1", turn: null, mano: null });
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+
+  const dialog = screen.getByTestId("fin-partida");
+  expect(dialog).toHaveAttribute("role", "dialog");
+  expect(screen.getByRole("button", { name: "Revancha" })).not.toBeDisabled();
+  expect(screen.getByRole("button", { name: "Lobby" })).not.toBeDisabled();
 });
 
 function estado2v2(over = {}) {
@@ -809,6 +913,86 @@ test("una partida marcada como espectador salta la elección de asiento", async 
   expect(getState).toHaveBeenCalledWith("m1", undefined, true);
 });
 
+test("corrige un asiento agente guardado y abre la decisión del humano", async () => {
+  localStorage.setItem(seatKey("m1"), "Beto");
+  postAction.mockResolvedValue({});
+  const wrongSeat = estado1v1({
+    you: {
+      name: "Beto", team: "Equipo 2", played: [], pending: null,
+      hand: [{ palo: "copa", numero: 2 }], agent: { provider: "codex" },
+    },
+    others: [{ name: "Ana", team: "Equipo 1", played: [] }],
+  });
+  const humanSeat = estado1v1();
+  humanSeat.you.pending = {
+    decision: "response", options: ["quiero", "no_quiero"], call: "envido",
+  };
+  getState.mockImplementation(async (_id, name) => name === "Beto" ? wrongSeat : humanSeat);
+
+  render(<Mesa matchId="m1" />);
+
+  expect(await screen.findByTestId("accion-quiero")).toBeInTheDocument();
+  expect(screen.getByTestId("mi-zona")).toHaveTextContent("Ana");
+  expect(localStorage.getItem(seatKey("m1"))).toBe("Ana");
+  expect(getState).toHaveBeenCalledWith("m1", "Ana");
+  fireEvent.click(screen.getByTestId("accion-quiero"));
+  await waitFor(() => expect(postAction).toHaveBeenCalledWith("m1", {
+    player: "Ana", respond: "quiero",
+  }));
+});
+
+test("un enlace de mesa mixta encuentra el único asiento humano", async () => {
+  const withoutSeat = estado1v1({
+    you: null,
+    others: [
+      { name: "Ana", team: "Equipo 1", played: [] },
+      { name: "Beto", team: "Equipo 2", played: [], agent: { provider: "codex" } },
+    ],
+  });
+  getState.mockImplementation(async (_id, name) => name === "Ana" ? estado1v1() : withoutSeat);
+
+  render(<Mesa matchId="m1" />);
+
+  expect(await screen.findByTestId("mi-zona")).toHaveTextContent("Ana");
+  expect(screen.queryByTestId("seat-picker")).not.toBeInTheDocument();
+  expect(localStorage.getItem(seatKey("m1"))).toBe("Ana");
+});
+
+test("una mesa de solo agentes abre espectador sin elegir asiento", async () => {
+  getState.mockResolvedValue(estadoSpectator());
+
+  render(<Mesa matchId="m1" />);
+
+  expect(await screen.findByTestId("spectator-arena")).toBeInTheDocument();
+  expect(screen.queryByTestId("seat-picker")).not.toBeInTheDocument();
+  expect(localStorage.getItem(spectatorKey("m1"))).toBe("1");
+});
+
+test("el selector de una mesa mixta solo ofrece asientos humanos", async () => {
+  getState.mockResolvedValue({
+    ...estado1v1(),
+    you: null,
+    teams: [
+      { name: "Equipo 1", score: 0, players: ["Ana", "Ceci"] },
+      { name: "Equipo 2", score: 0, players: ["Beto", "Dani"] },
+    ],
+    others: [
+      { name: "Ana", team: "Equipo 1", played: [] },
+      { name: "Beto", team: "Equipo 2", played: [], agent: { provider: "codex" } },
+      { name: "Ceci", team: "Equipo 1", played: [] },
+      { name: "Dani", team: "Equipo 2", played: [], agent: { provider: "codex" } },
+    ],
+  });
+
+  render(<Mesa matchId="m1" />);
+
+  expect(await screen.findByTestId("seat-picker")).toBeInTheDocument();
+  expect(screen.getByTestId("seat-choice-Ana")).toBeInTheDocument();
+  expect(screen.getByTestId("seat-choice-Ceci")).toBeInTheDocument();
+  expect(screen.queryByTestId("seat-choice-Beto")).not.toBeInTheDocument();
+  expect(screen.queryByTestId("seat-choice-Dani")).not.toBeInTheDocument();
+});
+
 test("recupera las manos desde cada jugador si la API de espectador es anterior", async () => {
   localStorage.setItem(spectatorKey("m1"), "1");
   const legacy = estadoSpectator();
@@ -1161,7 +1345,7 @@ test("la baza conserva el historial de cartas con una pila compacta", () => {
 
   render(<Table state={st} matchId="m1" seat={null} />);
 
-  expect(screen.getByTestId("spectator-trick")).toHaveTextContent("2.ª");
+  expect(screen.getByTestId("spectator-trick")).toHaveTextContent("En juego: segunda");
   expect(screen.getByTestId("played-card-Ana-0")).toHaveTextContent("7");
   expect(screen.getByTestId("played-card-Ana-1")).toHaveTextContent("1");
   expect(screen.getByTestId("played-stack-Ana")).toHaveClass(
@@ -1179,4 +1363,156 @@ test("la baza conserva el historial de cartas con una pila compacta", () => {
   expect(screen.getByTestId("played-stack-Beto")).toHaveClass(
     "trick-card-stack--single"
   );
+});
+
+const MANO_CON_VALE_CUATRO = [
+  { id: 1, hand: 1, type: "hand.start", mano: "Ana", scores: "Ana:0,Beto:0" },
+  { id: 2, hand: 1, type: "envido.start", caller: "Ana", level: "falta_envido" },
+  { id: 3, hand: 1, type: "envido.response", responder: "Beto", level: "falta_envido", response: "no_quiero" },
+  { id: 4, hand: 1, type: "score.awarded", team: "Ana", points: 1, before: 0, after: 1 },
+  { id: 5, hand: 1, type: "card.played", player: "Ana", card: { palo: "espada", numero: 12 } },
+  { id: 6, hand: 1, type: "truco.start", caller: "Beto", level: "truco" },
+  { id: 7, hand: 1, type: "truco.response", responder: "Ana", level: "truco", response: "retruco" },
+  { id: 8, hand: 1, type: "truco.response", responder: "Beto", level: "retruco", response: "vale_cuatro" },
+  { id: 9, hand: 1, type: "truco.response", responder: "Ana", level: "vale_cuatro", response: "quiero" },
+  { id: 10, hand: 1, type: "round.end", round: 1, winner: "Beto" },
+  { id: 11, hand: 1, type: "round.end", round: 2, winner: "Beto" },
+  { id: 12, hand: 1, type: "score.awarded", team: "Beto", points: 4, before: 0, after: 4 },
+  { id: 13, hand: 1, type: "hand.end", reason: "bazas", scores: "Ana:1,Beto:4" },
+];
+
+test("el historial resume quién ganó la mano y por qué sumó cada uno", () => {
+  render(<Table state={estado1v1({ game_events: MANO_CON_VALE_CUATRO })} matchId="m1" seat="Ana" />);
+  expect(screen.getByTestId("historial")).toHaveTextContent(
+    "Mano 1: gana Beto. Ana +1 (envido) · Beto +4 (vale cuatro) Van Ana 1 – Beto 4."
+  );
+  // Abrir una partida en curso no repite el cartel de una mano vieja.
+  expect(screen.queryByTestId("resultado-mano")).not.toBeInTheDocument();
+});
+
+test("explica cada suma de puntos también cuando la gana el rival", () => {
+  const events = MANO_CON_VALE_CUATRO.map((event) => {
+    if (event.id === 4) return { ...event, reason: "Beto no quiso la falta envido." };
+    if (event.id === 12) return { ...event, reason: "Ganó las bazas de vale cuatro." };
+    return event;
+  });
+  render(<Table state={estado1v1({ game_events: events })} matchId="m1" seat="Ana" />);
+  const history = screen.getByTestId("historial");
+  expect(history).toHaveTextContent("Ana suma 1 punto (1). Beto no quiso la falta envido.");
+  expect(history).toHaveTextContent("Beto suma 4 puntos (4). Ganó las bazas de vale cuatro.");
+});
+
+test("al terminar una mano aparece un cartel con ganador, puntos y tanteador", () => {
+  const enJuego = MANO_CON_VALE_CUATRO.slice(0, 11);
+  const { rerender } = render(
+    <Table state={estado1v1({ game_events: enJuego })} matchId="m1" seat="Ana" />
+  );
+  expect(screen.queryByTestId("resultado-mano")).not.toBeInTheDocument();
+
+  rerender(<Table state={estado1v1({ game_events: MANO_CON_VALE_CUATRO })} matchId="m1" seat="Ana" />);
+  const cartel = screen.getByTestId("resultado-mano");
+  expect(cartel).toHaveTextContent("Mano 1: gana Beto");
+  expect(cartel).toHaveTextContent("Ana +1 punto · envido");
+  expect(cartel).toHaveTextContent("Beto +4 puntos · vale cuatro");
+  expect(cartel).toHaveTextContent("Van Ana 1 – Beto 4");
+  expect(cartel).not.toHaveClass("fixed");
+  expect(cartel.nextElementSibling).toHaveClass("game-player-stage");
+  fireEvent.click(screen.getByRole("button", { name: "Cerrar resultado de mano" }));
+  expect(screen.queryByTestId("resultado-mano")).not.toBeInTheDocument();
+});
+
+test("si alguien se va al mazo el resumen lo dice", () => {
+  const events = [
+    { id: 1, hand: 2, type: "hand.start", mano: "Beto", scores: "Ana:1,Beto:4" },
+    { id: 2, hand: 2, type: "fold", player: "Ana" },
+    { id: 3, hand: 2, type: "score.awarded", team: "Beto", points: 1, before: 4, after: 5 },
+    { id: 4, hand: 2, type: "hand.end", reason: "fold", scores: "Ana:1,Beto:5" },
+  ];
+  render(<Table state={estado1v1({ game_events: events })} matchId="m1" seat="Ana" />);
+  expect(screen.getByTestId("historial")).toHaveTextContent(
+    "Mano 2: gana Beto. Beto +1 (Ana se fue al mazo) Van Ana 1 – Beto 5."
+  );
+});
+
+test("un truco no querido se resume como 'no quiso', no como mazo", () => {
+  const events = [
+    { id: 1, hand: 3, type: "hand.start", mano: "Ana", scores: "Ana:1,Beto:5" },
+    { id: 2, hand: 3, type: "card.played", player: "Ana", card: { palo: "oro", numero: 4 } },
+    { id: 3, hand: 3, type: "truco.start", caller: "Beto", level: "truco" },
+    { id: 4, hand: 3, type: "truco.response", responder: "Ana", level: "truco", response: "no_quiero" },
+    { id: 5, hand: 3, type: "fold", player: "Ana", winner: "Beto", points: 1 },
+    { id: 6, hand: 3, type: "score.awarded", team: "Beto", points: 1, before: 5, after: 6 },
+    { id: 7, hand: 3, type: "hand.end", reason: "fold", scores: "Ana:1,Beto:6" },
+  ];
+  render(<Table state={estado1v1({ game_events: events })} matchId="m1" seat="Ana" />);
+  expect(screen.getByTestId("historial")).toHaveTextContent("Beto +1 (no quiso truco)");
+});
+
+test("cada panel de jugador indica con un ícono si es humano o agente LLM", () => {
+  const st = estado1v1();
+  st.others[0].agent = { provider: "codex", model: "", bluff_level: "equilibrado" };
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+  expect(screen.getByTestId("player-kind-Ana")).toHaveAttribute("aria-label", "Humano");
+  const rival = st.others[0].name;
+  expect(screen.getByTestId(`player-kind-${rival}`)).toHaveAttribute("aria-label", "Agente LLM");
+});
+
+
+test("el selector marca ocupados los asientos reservados en otro dispositivo", async () => {
+  localStorage.clear();
+  const st = estado1v1({ claimed_seats: ["Ana"] });
+  st.you = null;
+  st.others = [
+    { name: "Ana", team: "A", played: [] },
+    { name: "Beto", team: "B", played: [] },
+  ];
+  getState.mockResolvedValue(st);
+  render(<Mesa matchId="m-remoto" />);
+
+  const ana = await screen.findByTestId("seat-choice-Ana");
+  expect(ana).toBeDisabled();
+  expect(ana).toHaveTextContent("ocupado");
+  const beto = screen.getByTestId("seat-choice-Beto");
+  expect(beto).toBeEnabled();
+
+  await userEvent.setup().click(beto);
+  await waitFor(() => expect(claimSeat).toHaveBeenCalledWith("m-remoto", "Beto"));
+  expect(localStorage.getItem("truco:seat:m-remoto")).toBe("Beto");
+});
+
+test("si otro dispositivo ganó el asiento, el selector lo avisa", async () => {
+  localStorage.clear();
+  const st = estado1v1();
+  st.you = null;
+  st.others = [
+    { name: "Ana", team: "A", played: [] },
+    { name: "Beto", team: "B", played: [] },
+  ];
+  getState.mockResolvedValue(st);
+  claimSeat.mockRejectedValueOnce(Object.assign(new Error("ocupado"), { status: 409 }));
+  render(<Mesa matchId="m-carrera" />);
+
+  await userEvent.setup().click(await screen.findByTestId("seat-choice-Ana"));
+  expect(await screen.findByTestId("seat-error")).toHaveTextContent("ya lo tomó otro dispositivo");
+  expect(localStorage.getItem("truco:seat:m-carrera")).toBeNull();
+});
+
+test("Invitar abre un diálogo con QR, link y asientos libres u ocupados", async () => {
+  const st = estado1v1({ claimed_seats: ["Ana"] });
+  render(<Table state={st} matchId="m-inv" seat="Ana" />);
+  await userEvent.setup().click(screen.getByTestId("abrir-invitacion"));
+
+  const dialog = screen.getByTestId("invite-dialog");
+  expect(within(dialog).getByTestId("invite-link")).toHaveValue(`${window.location.origin}/mesa?match=m-inv`);
+  expect(await within(dialog).findByTestId("invite-qr")).toHaveAttribute("src", expect.stringMatching(/^data:image\/png/));
+  const seats = within(dialog).getByTestId("invite-seats");
+  expect(seats).toHaveTextContent("Anaocupado");
+  expect(seats).toHaveTextContent("Betolibre");
+});
+
+test("sin otros humanos en la mesa no se ofrece invitar", () => {
+  const st = estado1v1();
+  st.others = st.others.map((o) => ({ ...o, agent: { provider: "mock", bluff_level: "equilibrado" } }));
+  render(<Table state={st} matchId="m1" seat="Ana" />);
+  expect(screen.queryByTestId("abrir-invitacion")).not.toBeInTheDocument();
 });
