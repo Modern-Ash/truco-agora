@@ -90,7 +90,7 @@ local, inspeccionar con una API y reproducir en CI usando el proveedor `mock`.
 ## Recorrido visual
 
 <p align="center">
-  <img src="docs/images/configuration-walkthrough.png" width="100%" alt="Recorrido de configuración de Truco Agora: selección de modalidad, puntaje y motor; descubrimiento de modelos Codex y OpenCode; y dos agentes LLM configurados con proveedores, modelos y picardía antes de activar el ritmo de espectador." />
+  <img src="docs/images/configuration-walkthrough.png" width="100%" alt="Recorrido de configuración en tres pasos: modalidad, puntaje, variante y motor de reglas con los modelos detectados; un humano contra un agente Ollama con modelo y picardía; y dos agentes LLM (Codex y Ollama) con el ritmo de espectador activado." />
 </p>
 
 La configuración crece de forma progresiva sin exigir archivos manuales:

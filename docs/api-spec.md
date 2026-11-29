@@ -7,8 +7,9 @@ pasa por los controladores del motor y se valida contra las reglas.
 ## Decisiones
 
 - **Stack**: FastAPI + uvicorn (pydantic ya presente). Tests con `TestClient`.
-- **Modelo**: REST por turnos con sesiones de partida **en memoria**
-  (proceso único; persistencia queda fuera de alcance de esta iteración).
+- **Modelo**: REST por turnos con sesiones en un proceso único. Con
+  `TRUCO_DB_PATH` cada partida y sus asientos reservados se guardan en SQLite y
+  sobreviven reinicios (ver «Persistencia»); sin la variable viven en memoria.
 - **Ejecución**: cada partida corre el bucle del motor en un hilo propio;
   los jugadores web se conectan mediante `WebController`, un controlador que
   publica la decisión pendiente y se bloquea hasta que llega por HTTP.

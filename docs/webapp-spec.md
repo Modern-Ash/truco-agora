@@ -25,13 +25,18 @@ Backend: la API REST por turnos (`truco/api.py`, spec en `docs/api-spec.md`).
 ### 1. Lobby (`/`)
 - Elección de modalidad **1v1 / 2v2** y objetivo **15 / 30** puntos.
 - Nombres de los asientos (por defecto "Jugador 1..4"), editable el propio.
-- Botón **Crear partida** → POST /matches → muestra el match_id y un botón
-  "Copiar invitación" (URL `/mesa?match=ID`).
+- Botón **Repartir y jugar** → POST /matches → abre la mesa. En el celular el
+  botón queda fijo abajo mientras se recorre el formulario.
 - Campo para **pegar match_id o link** y unirse a una partida existente.
 
 ### 2. Selección de asiento (`/mesa?match=ID` sin asiento elegido)
 - Solo aparece si hay varios asientos humanos; nunca ofrece asientos de agentes.
-- Elegir uno guarda `localStorage["truco:seat:<match>"] = nombre`.
+- Elegir uno lo **reserva** para este dispositivo
+  (`POST /matches/{id}/seats/{nombre}/claim`): el token queda en
+  `localStorage["truco:token:<match>:<nombre>"]` y el asiento en
+  `localStorage["truco:seat:<match>"]`. Los asientos que reservó otro
+  dispositivo aparecen deshabilitados como «ocupado»; si dos eligen a la vez,
+  el segundo recibe el aviso.
 - Si todos son agentes se abre la vista de espectador automáticamente. Si un
   navegador guardó un asiento de agente en una partida mixta, la mesa lo
   reemplaza por el único humano o vuelve a la elección de humanos.
@@ -54,13 +59,28 @@ Vista cenital estilo paño verde:
   En la vista de espectador
   las cartas de la mano actual quedan apiladas por jugador.
 - **Indicadores**: chip "MANO" junto al jugador mano; resaltado del turno
-  activo (jugador con decisión pendiente); banner con el canto vigente
-  ("Cantan Envido", "Truco cantado — respondé").
+  activo; ícono de **humano** o **agente LLM** junto a cada nombre. Mientras se
+  espera al rival, un banner muestra el canto vigente.
+- **Panel de decisión**: cuando te toca, una pregunta explícita y una ayuda
+  corta ("¿Querés cantar envido?", "Te cantaron Truco", "Tirá una carta") con
+  las opciones debajo.
+- **Asesor LLM**: su sugerencia aparece como globo de pensamiento sobre el
+  jugador y marca con un aro dorado y 💡 la opción sugerida. Sin asesor
+  configurado no se muestra nada.
+- **Resultado de cada mano**: al terminar, un cartel con el ganador, los puntos
+  por origen (envido, nivel de truco, mazo, «no quiso») y el tanteador; el mismo
+  resumen queda en «Actividad de la partida». Las vueltas se nombran
+  Primera, Segunda y Tercera.
+- **Invitar**: con más de un asiento humano, el botón **✉ Invitar** junto al
+  nombre abre un diálogo con QR, link para copiar o compartir y el estado libre
+  u ocupado de cada asiento.
 - **Rivales**: arriba (1v1) o arriba y costados (2v2, compañero enfrente).
   Mostran dorso de carta por cada carta jugada en la baza actual.
 - **Mano propia** (abajo): 3 cartas españolas renderizadas en CSS (palo +
-  número), abanico; clic en una carta la juega si hay decisión pendiente
-  (`POST /actions play_card`); deshabilitada fuera de turno.
+  número), abanico. Se juega en **dos toques**: tocar una carta la elige y el
+  botón «Jugar N de palo» la tira (`POST /actions play_card`); tocarla de nuevo
+  la suelta. Deshabilitada fuera de turno y mientras se responde un canto. La
+  opción «Tirar la carta boca abajo» va debajo de la mano.
 - **Acciones contextuales** según `pending.options` de la API:
   - oferta: `Envido` / `Paso`
   - acción: `Truco` (+ escaladas si disponibles) / `Irse al mazo`
