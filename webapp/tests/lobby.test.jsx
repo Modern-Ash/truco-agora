@@ -8,7 +8,7 @@ import {
   NOMBRES_HUMANOS,
   pickAgentName,
 } from "../src/names.js";
-import { matchConfigKey, spectatorKey } from "../src/matchStorage.js";
+import { matchConfigKey, seatKey, spectatorKey } from "../src/matchStorage.js";
 
 vi.mock("../src/api.js", () => ({
   createMatch: vi.fn(),
@@ -392,10 +392,9 @@ test("un nombre editado a mano no se pierde al cambiar el tipo de asiento", asyn
 
 // -------------------------------------------------- modo paso a paso
 
-test("checkbox de paso a paso está deshabilitado por defecto (asientos humanos)", () => {
+test("el ritmo de espectador no aparece con asientos humanos", () => {
   render(<Lobby />);
-  expect(screen.getByTestId("step-mode")).toBeDisabled();
-  expect(screen.getByTestId("step-mode")).not.toBeChecked();
+  expect(screen.queryByTestId("step-mode")).not.toBeInTheDocument();
 });
 
 test("todos los agentes activan step_mode y preparan la vista de espectador", async () => {
@@ -416,13 +415,27 @@ test("todos los agentes activan step_mode y preparan la vista de espectador", as
     )
   );
   expect(localStorage.getItem(spectatorKey("abc"))).toBe("1");
+  expect(localStorage.getItem(seatKey("abc"))).toBeNull();
   expect(JSON.parse(localStorage.getItem(matchConfigKey("abc"))).players)
     .toEqual(expect.arrayContaining([
       expect.objectContaining({ kind: "agent", provider: "codex" }),
     ]));
 });
 
-test("volver a marcar un asiento como humano desactiva el paso a paso", async () => {
+test("una mesa mixta abre directamente el único asiento humano", async () => {
+  const user = userEvent.setup();
+  createMatch.mockResolvedValue({ match_id: "mixta" });
+  render(<Lobby onCreated={vi.fn()} />);
+
+  const humanName = screen.getByTestId("seat-0").value;
+  await user.click(screen.getByTestId("seat-1-kind-agent"));
+  await user.click(screen.getByTestId("crear"));
+
+  await waitFor(() => expect(localStorage.getItem(seatKey("mixta"))).toBe(humanName));
+  expect(localStorage.getItem(spectatorKey("mixta"))).toBeNull();
+});
+
+test("volver a marcar un asiento como humano oculta el paso a paso", async () => {
   const user = userEvent.setup();
   render(<Lobby />);
 
@@ -431,6 +444,5 @@ test("volver a marcar un asiento como humano desactiva el paso a paso", async ()
   expect(screen.getByTestId("step-mode")).toBeChecked();
 
   await user.click(screen.getByTestId("seat-0-kind-web"));
-  expect(screen.getByTestId("step-mode")).toBeDisabled();
-  expect(screen.getByTestId("step-mode")).not.toBeChecked();
+  expect(screen.queryByTestId("step-mode")).not.toBeInTheDocument();
 });

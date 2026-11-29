@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Protocol
 
 from .cards import Card
+from .envido import best_envido
 from .llm_providers import deterministic_fallback
 from .observability import log_event
 
@@ -38,6 +39,8 @@ class VisibleState:
     opponent_team_score: int
     pending_call: Optional[str]  # p.ej. "truco", "envido", None
     call_history: List[str] = field(default_factory=list)
+    target_score: int = 15
+    my_team_is_mano: bool = False
 
 
 class PlayerController(ABC):
@@ -179,12 +182,17 @@ class LLMController(PlayerController):
         "opciones legales que recibís."
     )
 
-    def _prompt(self, state: VisibleState, question: str) -> str:
+    def _prompt(self, state: VisibleState, question: str,
+                include_envido: bool = False) -> str:
         teammate_played = (f"Jugadas compañero: {self._fmt(state.played_by_teammate)}"
                            if state.played_by_teammate is not None else "")
         opponents_played = "\n".join(
             [f"Rival {i}: {self._fmt(played)}"
              for i, played in enumerate(state.played_by_opponents)])
+        envido_line = (
+            f"Tu tanto de envido: {best_envido(state.hand_cards + state.played_by_me)}.\n"
+            if include_envido else ""
+        )
 
         return (
             f"Sos {self.name}, jugando al Truco Argentino.\n"
@@ -194,7 +202,10 @@ class LLMController(PlayerController):
             f"Jugadas propias: {self._fmt(state.played_by_me)}\n"
             f"{teammate_played}\n"
             f"Jugadas rivales:\n{opponents_played}\n"
+            f"Partida a {state.target_score} puntos. "
+            f"Tu equipo es mano: {'sí' if state.my_team_is_mano else 'no'}.\n"
             f"Marcador: tu equipo {state.my_team_score} - rival {state.opponent_team_score}\n"
+            f"{envido_line}"
             f"Canto pendiente: {state.pending_call}\n"
             f"Historial de cantos: {state.call_history or ['ninguno']}\n"
             f"{question}"
@@ -274,8 +285,14 @@ class LLMController(PlayerController):
             return choice
 
     def choose_action(self, state: VisibleState, available_calls: List[str]) -> str:
-        options = ["jugar"] + available_calls + ["irse_al_mazo"]
-        prompt = self._prompt(state, "¿Qué acción hacés?")
+        # En la variante con flor, declararla es obligatoria. No delegar al
+        # modelo la posibilidad de omitirla o abandonar antes de declararla.
+        options = (["flor"] if available_calls == ["flor"]
+                   else ["jugar"] + available_calls + ["irse_al_mazo"])
+        prompt = self._prompt(
+            state, "¿Qué acción hacés?",
+            include_envido=any(call in ENVIDO_CALLS for call in available_calls),
+        )
         return self._safe_decide(prompt, options, "action")
 
     def choose_card(self, state: VisibleState) -> Card:
@@ -288,7 +305,10 @@ class LLMController(PlayerController):
             return state.hand_cards[0]
 
     def choose_call_response(self, state: VisibleState, call: str) -> str:
-        prompt = self._prompt(state, f"¿Cómo respondés al canto '{call}'?")
+        prompt = self._prompt(
+            state, f"¿Cómo respondés al canto '{call}'?",
+            include_envido=call in ENVIDO_CALLS,
+        )
         options = ["quiero", "no_quiero"]
         if call == "envido":
             if state.call_history.count("envido") < 2:

@@ -27,6 +27,42 @@ def make_match_2v2(target=15, seed=1):
     return match, t1, t2
 
 
+def test_visible_state_reports_rival_score_for_both_teams():
+    match, p1, p2 = make_match_1v1()
+    match.teams[0].score = 6
+    match.teams[1].score = 11
+    assert p1.visible_state(match, None, []).opponent_team_score == 11
+    assert p2.visible_state(match, None, []).opponent_team_score == 6
+    assert p1.visible_state(match, None, []).my_team_is_mano is True
+    assert p2.visible_state(match, None, []).my_team_is_mano is False
+    assert p1.visible_state(match, None, []).target_score == 15
+
+
+def test_deal_archives_played_cards_from_previous_hand():
+    match, p1, p2 = make_match_1v1()
+    match._deal()
+    first_card = p1.hand.pop()
+    p1.played.append(first_card)
+    p1.face_down.append(False)
+    match._deal()
+    assert match.played_history == [{"A": [(first_card, False)], "B": []}]
+    assert p1.played == []
+
+
+def test_game_events_keep_order_across_hands():
+    match, _p1, _p2 = make_match_1v1()
+    match.play_hand()
+    match.play_hand()
+    events = match.game_events
+    assert [event["id"] for event in events] == list(range(1, len(events) + 1))
+    assert [event["hand"] for event in events if event["type"] == "hand.start"] == [1, 2]
+    assert any(event["type"] == "card.played" and event["card"]["palo"]
+               for event in events)
+    assert any(event["type"] == "score.awarded" for event in events)
+    assert all(event.get("reason") for event in events
+               if event["type"] == "score.awarded")
+
+
 def test_match_ends_when_target_reached():
     match, p1, p2 = make_match_1v1(target=15, seed=42)
     winner = match.play_match()
@@ -44,6 +80,9 @@ def test_no_quiero_on_truco_gives_one_point_to_caller():
     match.play_hand()
     assert t1.score == 1
     assert t2.score == 0
+    award = next(event for event in match.game_events
+                 if event["type"] == "score.awarded")
+    assert award["reason"] == "B no quiso truco."
 
 
 def test_quiero_truco_awards_two_points_to_winner_of_hand():

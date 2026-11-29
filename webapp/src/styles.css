@@ -211,6 +211,92 @@ body {
   border-radius: 18px;
   padding: 10px 16px;
 }
+/* Sugerencia del asesor como globo de pensamiento de historieta: nube de
+   papel con borde de tinta que flota sobre el jugador, burbujas que bajan
+   hacia su nombre y una lamparita con destellos (el chispazo de la idea). */
+.llm-advice {
+  position: absolute;
+  bottom: calc(100% + 26px);
+  left: calc(50% + 40px);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+  max-width: min(80vw, 17rem);
+  padding: 14px 22px 16px;
+  border: 2.5px solid var(--color-tinta);
+  border-radius: 48% 52% 46% 54% / 58% 54% 46% 42%;
+  background: radial-gradient(circle at 30% 25%, #fffdf6, #f3ead2 75%);
+  color: var(--color-tinta);
+  text-align: center;
+  font-size: .82rem;
+  line-height: 1.25;
+  box-shadow:
+    0 0 0 4px rgba(247, 243, 234, .14),
+    0 14px 30px rgba(0, 0, 0, .45);
+  transform-origin: bottom left;
+  animation: pensamiento-aparece .45s cubic-bezier(.2, 1.4, .4, 1) both,
+             pensamiento-flota 3.2s ease-in-out .45s infinite;
+}
+/* Burbujas que unen el globo con la cabeza del jugador. */
+.llm-advice::before,
+.llm-advice::after {
+  content: "";
+  position: absolute;
+  border: 2.5px solid var(--color-tinta);
+  border-radius: 50%;
+  background: #f7f0dc;
+}
+.llm-advice::before { width: 22px; height: 18px; left: 22px; bottom: -24px; }
+.llm-advice::after { width: 12px; height: 10px; left: 4px; bottom: -42px; }
+.llm-advice__spark {
+  position: absolute;
+  top: -20px;
+  right: 18%;
+  font-size: 1.5rem;
+  filter: drop-shadow(0 0 6px rgba(232, 184, 75, .95));
+  animation: pensamiento-chispa 1.6s ease-in-out infinite;
+}
+.llm-advice__label {
+  color: #8a5a00;
+  font-size: .68rem;
+  font-weight: 800;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.llm-advice strong {
+  font-family: var(--font-serif-display, serif);
+  font-size: 1.05rem;
+}
+.llm-advice small { color: rgba(22, 33, 28, .65); font-size: .7rem; }
+.llm-advice .spinner,
+.llm-advice [data-testid="advice-spinner"] { border-color: rgba(22, 33, 28, .25); border-top-color: var(--color-tinta); }
+
+@keyframes pensamiento-aparece {
+  from { opacity: 0; transform: scale(.3) translate(-20px, 30px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pensamiento-flota {
+  0%, 100% { translate: 0 0; }
+  50% { translate: 0 -5px; }
+}
+@keyframes pensamiento-chispa {
+  0%, 100% { transform: rotate(-8deg) scale(1); filter: drop-shadow(0 0 4px rgba(232, 184, 75, .7)); }
+  50% { transform: rotate(10deg) scale(1.15); filter: drop-shadow(0 0 12px rgba(255, 214, 102, 1)); }
+}
+@media (max-width: 640px) {
+  /* En el teléfono no hay lugar al costado: el globo flota centrado arriba. */
+  .llm-advice { left: 50%; translate: -50% 0; transform-origin: bottom center; }
+  @keyframes pensamiento-flota {
+    0%, 100% { translate: -50% 0; }
+    50% { translate: -50% -5px; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .llm-advice, .llm-advice__spark { animation: none; }
+}
 .historial-dock {
   left: max(16px, calc((100vw - 90rem) / 2));
 }
@@ -812,6 +898,214 @@ button.spanish-card:disabled { cursor: default; filter: saturate(.84); }
 .step-controls__actions { min-height: 44px; }
 .step-controls__next { min-width: 10.75rem; }
 
+.player-activity {
+  position: fixed;
+  z-index: 30;
+  left: 22px;
+  bottom: 22px;
+  width: min(320px, calc(100vw - 44px));
+  max-height: min(44vh, 390px);
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(8, 23, 19, .95);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, .35);
+}
+.player-activity__title {
+  padding-bottom: 8px;
+  color: var(--color-oro);
+  font-size: .75rem;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.player-activity__status { display: flex; align-items: center; gap: 8px; padding: 6px 0 10px; color: var(--color-teal); font-size: .75rem; }
+.player-activity__log { min-height: 48px; overflow-y: auto; font-size: .78rem; }
+.player-activity__entry { display: flex; gap: 8px; padding: 6px 2px; border-top: 1px solid rgba(247, 243, 234, .1); }
+.player-activity__hand { color: var(--color-oro); font-family: var(--font-mono); }
+.player-activity__content { display: flex; min-width: 0; flex: 1; align-items: center; justify-content: space-between; gap: 8px; }
+.player-activity__content > .spanish-card,
+.player-activity__content > .spanish-card-back { flex: 0 0 auto; }
+.player-activity__hints { padding-top: 8px; border-top: 1px solid rgba(247, 243, 234, .16); font-size: .72rem; color: rgba(247, 243, 234, .65); }
+.player-activity__hints summary { cursor: pointer; }
+.player-activity__hints p { padding: 7px 0; }
+.player-activity__hints button { color: var(--color-teal); text-decoration: underline; }
+
+@media (max-width: 700px) {
+  .player-activity { position: static; width: calc(100% - 20px); max-height: 230px; margin: 0 auto 12px; }
+}
+
+/* Mesa de jugador: el paño agrupa marcador, bazas, mano y relato. */
+.player-game-layout {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  min-height: 100svh;
+  padding: 10px;
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(31, 91, 61, .86), rgba(12, 54, 39, .94) 72%),
+    var(--color-base);
+}
+.player-game-layout .game-turn-slot { width: 100%; min-height: 36px; }
+.player-game-layout .game-turn-banner { min-height: 34px; padding: 5px 14px; font-size: .78rem; }
+.player-game-layout .game-player-stage {
+  width: 100%;
+  max-width: none;
+  flex: none;
+  justify-content: flex-start;
+  gap: 14px;
+  margin: 0;
+  padding: 14px;
+  overflow: visible;
+  border: 1px solid rgba(232, 184, 75, .2);
+  border-radius: 24px;
+  background: radial-gradient(ellipse at center, rgba(54, 113, 75, .22), rgba(4, 26, 18, .16));
+  box-shadow: inset 0 0 0 5px rgba(5, 32, 22, .33), inset 0 0 60px rgba(0, 0, 0, .22);
+}
+.player-game-layout .player-table-scoreboard {
+  position: static;
+  width: min(100%, 560px);
+  padding: 0;
+}
+.player-game-layout .fila-media { width: 100%; gap: 12px; }
+.player-game-layout .fila-media .centro { min-width: 0; }
+.player-game-layout .fila-media .bazas { width: 100%; min-width: 0; }
+.player-game-layout .pie { width: 100%; padding: 0; }
+.player-game-layout .mi-zona {
+  width: min(100%, 600px);
+  padding: 12px;
+  border: 1px solid rgba(232, 184, 75, .2);
+  border-radius: 20px;
+  background: rgba(6, 29, 20, .42);
+}
+.player-game-layout .acciones { max-width: 100%; }
+.player-game-layout .accion { padding: 8px 13px; font-size: .82rem; }
+.player-game-layout .mano { max-width: 100%; justify-content: center; }
+.player-game-layout .player-activity {
+  position: static;
+  width: 100%;
+  max-height: none;
+  min-height: 320px;
+  margin: 0;
+  border-radius: 20px;
+  background: rgba(7, 27, 20, .79);
+}
+.player-game-layout .player-activity__log { min-height: 240px; max-height: 46svh; }
+
+.hand-result {
+  position: relative;
+  width: min(calc(100% - 20px), 1280px);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-inline: auto;
+  padding: 9px 42px 9px 14px;
+  border-color: rgba(232, 184, 75, .45);
+  border-radius: 14px;
+  background: rgba(21, 42, 29, .96);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, .18);
+}
+.hand-result__title { color: var(--color-oro); font-size: .9rem; font-weight: 800; }
+.hand-result__detail { display: flex; flex-wrap: wrap; gap: 3px 12px; font-size: .75rem; }
+.hand-result__reason { display: block; color: rgba(247, 243, 234, .7); font-size: .7rem; }
+.hand-result__score { margin-left: auto; color: rgba(247, 243, 234, .65); font-size: .69rem; }
+.hand-result__close {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  width: 30px;
+  height: 30px;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  color: var(--color-crema);
+  font-size: 1.15rem;
+}
+.hand-result__close:hover,
+.hand-result__close:focus-visible { background: rgba(247, 243, 234, .12); outline: 2px solid var(--color-oro); }
+
+@media (min-width: 850px) {
+  .player-game-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(320px, 370px);
+    grid-template-rows: auto auto auto;
+    align-content: start;
+    gap: 14px;
+    width: min(100%, 1280px);
+    margin-inline: auto;
+    padding: 16px;
+    border: 1px solid rgba(232, 184, 75, .2);
+    border-radius: 28px;
+    box-shadow: inset 0 0 0 6px rgba(3, 24, 17, .35), 0 25px 70px rgba(0, 0, 0, .3);
+  }
+  .player-game-layout .game-turn-slot { grid-column: 1 / -1; }
+  .player-game-layout .game-player-stage { grid-column: 1; grid-row: 2; }
+  .player-game-layout .fila-media { flex-direction: row; align-items: center; justify-content: center; }
+  .player-game-layout .fila-media .centro { flex: 0 1 350px; }
+  .player-game-layout .pie { grid-column: 1; grid-row: 3; }
+  .player-game-layout .player-activity {
+    grid-column: 2;
+    grid-row: 2 / 4;
+    align-self: stretch;
+    min-height: 540px;
+  }
+  .player-game-layout .player-activity__log { flex: 1; max-height: 70svh; }
+  .player-game-layout--result .hand-result { grid-column: 1 / -1; grid-row: 2; }
+  .player-game-layout--result .game-player-stage { grid-row: 3; }
+  .player-game-layout--result .pie { grid-row: 4; }
+  .player-game-layout--result .player-activity { grid-row: 3 / 5; }
+  .player-game-layout .mi-zona { width: 100%; }
+}
+
+@media (min-width: 1100px) {
+  .player-game-layout .game-player-stage--duel {
+    display: grid;
+    grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    align-items: stretch;
+    justify-content: stretch;
+    gap: 12px 16px;
+    padding: 16px;
+  }
+  .player-game-layout .game-player-stage--duel .player-table-scoreboard {
+    grid-column: 1;
+    grid-row: 1;
+    width: 100%;
+  }
+  .player-game-layout .game-player-stage--duel .fila-media { display: contents; }
+  .player-game-layout .game-player-stage--duel .fila-media .slot {
+    grid-column: 1;
+    grid-row: 2;
+    align-self: start;
+    width: 100%;
+  }
+  .player-game-layout .game-player-stage--duel .fila-media .centro {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: stretch;
+    width: 100%;
+  }
+  .player-game-layout .game-player-stage--duel .bazas { min-height: 100%; }
+}
+
+@media (max-width: 849px) {
+  .player-game-layout .fila-media { flex-direction: column; }
+  .player-game-layout .fila-media .slot { align-self: center; }
+  .player-game-layout .fila-media .centro { width: 100%; }
+  .player-game-layout .player-activity__log { max-height: 340px; }
+}
+
+@media (max-width: 420px) {
+  .player-game-layout { padding: 6px; gap: 8px; }
+  .player-game-layout .game-player-stage { padding: 9px; }
+  .player-game-layout .bazas { padding: 10px; }
+  .player-game-layout .mi-zona { padding: 10px 5px; }
+  .player-game-layout .mano { gap: 5px; }
+  .player-game-layout .mano .spanish-card { --card-w: min(26vw, 84px); --card-h: min(39vw, 128px); }
+}
+
 /* --------------------------------------------------------------- lobby */
 
 .lobby-shell {
@@ -1223,4 +1517,111 @@ button.spanish-card:disabled { cursor: default; filter: saturate(.84); }
   .spectator-hand { min-height: 92px; }
   .spectator-hand-placeholder { width: 56px; height: 86px; flex-basis: 56px; }
   .spectator-trick .mini-carta + .mini-carta { margin-left: -4px; }
+}
+
+/* En el teléfono, marcador y bazas ocupan lo justo para dejar la mano visible. */
+@media (max-width: 639px) {
+  .player-game-layout {
+    gap: 6px;
+    padding: 6px 8px max(18px, env(safe-area-inset-bottom));
+  }
+  .player-game-layout .game-turn-slot { min-height: 32px; }
+  .player-game-layout .game-turn-banner {
+    min-height: 32px;
+    padding: 5px 12px;
+    font-size: .72rem;
+    line-height: 1.2;
+  }
+  .player-game-layout .game-player-stage {
+    gap: 8px;
+    padding: 10px;
+    border-radius: 18px;
+  }
+  .player-game-layout .player-table-scoreboard { width: 100%; }
+  .player-game-layout .marcador { padding: 7px 9px; border-radius: 14px; }
+  .player-game-layout .marcador > header { margin-bottom: 5px; padding-bottom: 4px; }
+  .player-game-layout .marcador > div { gap: 6px; }
+  .player-game-layout .equipo { padding: 6px 8px; }
+  .player-game-layout .equipo header { margin-bottom: 2px; }
+  .player-game-layout .equipo .puntos { font-size: 1.1rem; }
+  .player-game-layout .equipo svg { max-width: 25px; }
+  .player-game-layout .equipo [data-testid^="cerillos-"] > span { width: 31px; font-size: .45rem; }
+  .player-game-layout .fila-media { gap: 8px; }
+  .player-game-layout .player-slot-panel {
+    width: min(100%, 240px);
+    padding: 6px 10px;
+  }
+  .player-game-layout .player-slot-panel .nombre-jugador { font-size: .82rem; }
+  .player-game-layout .agent-meta { min-height: 0; margin-top: 2px; }
+  .player-game-layout .fila-media .centro { width: 100%; }
+  .player-game-layout .bazas { gap: 6px; padding: 8px; }
+  .player-game-layout .baza-titulo { font-size: .57rem; }
+  .player-game-layout .trick-seat { min-height: 88px; gap: 3px; padding: 5px 3px; }
+  .player-game-layout .trick-card-stack,
+  .player-game-layout .trick-placeholder { width: 38px; height: 58px; }
+  .player-game-layout .trick-card-stack--stacked { width: 58px; height: 82px; }
+  .player-game-layout .trick-card-stack__layer { width: 38px; height: 58px; }
+  .player-game-layout .trick-card-stack__layer .spanish-card--played { --card-w: 38px; --card-h: 58px; }
+  .player-game-layout .trick-card-stack__layer .spanish-card-back--played { width: 38px; height: 58px; }
+  .player-game-layout [data-testid="empty-table-explanation"] { font-size: .68rem; line-height: 1.2; }
+  .player-game-layout .pie { padding: 0; }
+  .player-game-layout .mi-zona { gap: 6px; padding: 9px 7px; border-radius: 18px; }
+  .player-game-layout .quien { font-size: .9rem; }
+  .player-game-layout .banner-canto { padding: 5px 10px; font-size: .75rem; }
+  .player-game-layout .acciones { gap: 6px; }
+  .player-game-layout .accion { min-height: 42px; padding: 8px 12px; font-size: .78rem; }
+  .player-game-layout .toggle-tapada { font-size: .75rem; }
+  .player-game-layout .mano { min-height: 108px; }
+  .player-game-layout .mano .spanish-card { --card-w: min(26vw, 84px); --card-h: min(39vw, 128px); }
+  .player-game-layout .player-activity { min-height: 230px; padding: 10px; }
+  .player-game-layout .player-activity__log { min-height: 180px; max-height: 320px; }
+}
+
+/* Panel de decisión del jugador: la pregunta arriba y las opciones debajo. */
+.decision-panel { border-color: rgba(46, 230, 196, .28); }
+/* Opción que sugiere el asesor: aro dorado y lamparita, sin quitar la decisión. */
+.accion--sugerida {
+  position: relative;
+  outline: 2px solid var(--color-oro);
+  outline-offset: 3px;
+  box-shadow: 0 0 18px rgba(232, 184, 75, .45) !important;
+}
+.accion__idea {
+  position: absolute;
+  top: -12px;
+  right: -8px;
+  font-size: .95rem;
+  filter: drop-shadow(0 0 5px rgba(232, 184, 75, .9));
+}
+
+/* Ícono de tipo de jugador junto al nombre: humano (crema) o agente LLM (teal). */
+.player-kind {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  margin-right: .3rem;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+.player-kind svg {
+  width: .95rem;
+  height: .95rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.player-kind--humano {
+  color: var(--color-crema);
+  background: rgba(247, 243, 234, .1);
+  border: 1px solid rgba(247, 243, 234, .3);
+}
+.player-kind--llm {
+  color: var(--color-teal);
+  background: rgba(46, 230, 196, .12);
+  border: 1px solid rgba(46, 230, 196, .45);
 }

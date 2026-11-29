@@ -15,6 +15,12 @@ class InvalidChoiceClient:
         return "inventar_regla"
 
 
+class RecordingChoiceClient:
+    def decide(self, _prompt, options):
+        self.options = options
+        return options[0]
+
+
 def visible_state():
     return VisibleState(
         hand_cards=[Card("oro", 4), Card("copa", 7)],
@@ -25,6 +31,13 @@ def visible_state():
         opponent_team_score=0,
         pending_call=None,
     )
+
+
+def test_obligatory_flor_does_not_offer_play_without_declaration():
+    client = RecordingChoiceClient()
+    controller = LLMController("Agente", client)
+    assert controller.choose_action(visible_state(), ["flor"]) == "flor"
+    assert client.options == ["flor"]
 
 
 def test_mock_sin_seed_elige_la_primera_opcion_y_juega():
@@ -84,6 +97,27 @@ def test_llm_controller_prompt_expone_historial_visible_para_farol_contextual():
     assert "envido" in prompt
     assert "quiero" in prompt
     assert "truco" in prompt
+
+
+def test_prompt_incluye_mano_objetivo_y_envido_de_cartas_propias():
+    state = VisibleState(
+        hand_cards=[Card("oro", 7), Card("espada", 1)],
+        played_by_me=[Card("oro", 6)],
+        played_by_teammate=None,
+        played_by_opponents=[[None]],
+        my_team_score=12,
+        opponent_team_score=10,
+        pending_call="envido",
+        target_score=30,
+        my_team_is_mano=True,
+    )
+    controller = LLMController("Agente", DeterministicMockLLMClient())
+    prompt = controller._prompt(state, "¿Qué hacés?", include_envido=True)
+    assert "Partida a 30 puntos. Tu equipo es mano: sí." in prompt
+    assert "Tu tanto de envido: 33." in prompt
+    assert "Marcador: tu equipo 12 - rival 10" in prompt
+    assert "carta tapada" in prompt
+    assert "Tu tanto de envido:" not in controller._prompt(state, "¿Qué carta jugás?")
 
 
 def test_llm_controller_bluff_level_cambia_la_guia_del_prompt():

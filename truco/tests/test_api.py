@@ -70,6 +70,25 @@ def test_crear_partida_puede_habilitar_variante_con_flor(client):
     assert r.json()["state"]["flor_enabled"] is True
 
 
+def test_historial_de_jugadas_conserva_orden_y_oculta_cartas_tapadas(client):
+    created = client.post("/matches", json={
+        "mode": "1v1", "players": [{"name": "A"}, {"name": "B"}],
+    }).json()
+    match_id = created["match_id"]
+    match = get_session(match_id).match
+    match.game_events.extend([
+        {"id": 1, "hand": 1, "type": "card.played", "player": "A",
+         "card": {"palo": "oro", "numero": 7}, "face_down": True},
+        {"id": 2, "hand": 1, "type": "score.awarded", "team": "A",
+         "points": 2, "after": 2},
+    ])
+    own = client.get(f"/matches/{match_id}/state", params={"player": "A"}).json()
+    rival = client.get(f"/matches/{match_id}/state", params={"player": "B"}).json()
+    assert [event["id"] for event in own["game_events"][-2:]] == [1, 2]
+    assert own["game_events"][-2]["card"] == {"palo": "oro", "numero": 7}
+    assert rival["game_events"][-2]["card"] == {"tapada": True}
+
+
 def test_crear_partida_2v2_alternando_equipos(client):
     r = client.post("/matches", json={
         "mode": "2v2",
@@ -228,6 +247,86 @@ def test_accion_fuera_de_turno_es_409(client):
         assert "pendiente" in r.json()["detail"]
 
 
+def test_asesor_usa_estado_visible_y_decision_vigente(client, monkeypatch):
+    created = client.post("/matches", json={
+        "mode": "1v1", "seed": 5, "engine": "deterministic",
+        "players": [{"name": "A"}, {"name": "B"}],
+    }).json()
+    mid = created["match_id"]
+    player, state = _pending_player(client, mid, ["A", "B"])
+    assert player is not None
+    get_session(mid).engine_config = {"kind": "llm", "provider": "claude", "model": "sonnet"}
+    pending = state["you"]["pending"]
+    prompts = []
+    configured = []
+
+    class Advisor:
+        last_decision = {"source": "model"}
+
+        def decide(self, prompt, options):
+            prompts.append((prompt, options))
+            return options[0]
+
+    def build(provider, model=None):
+        configured.append((provider, model))
+        return Advisor()
+
+    monkeypatch.setattr("truco.api.build_llm_client", build)
+    advice = client.post(f"/matches/{mid}/advice", json={
+        "player": player, "decision_id": pending["id"],
+    })
+    assert advice.status_code == 200
+    assert advice.json()["choice"] in pending["options"]
+    assert advice.json()["decision_id"] == pending["id"]
+    assert advice.json()["provider"] == "claude"
+    assert configured == [("claude", "sonnet")]
+    assert f"Sos {player}" in prompts[0][0]
+    assert "Marcador:" in prompts[0][0]
+    assert client.post(f"/matches/{mid}/advice", json={
+        "player": player, "decision_id": "old-turn",
+    }).status_code == 409
+    other = "B" if player == "A" else "A"
+    assert client.post(f"/matches/{mid}/advice", json={
+        "player": other, "decision_id": pending["id"],
+    }).status_code == 409
+
+
+def test_asesor_no_publica_fallback_como_sugerencia(client, monkeypatch):
+    created = client.post("/matches", json={
+        "mode": "1v1", "seed": 5, "engine": "deterministic",
+        "players": [{"name": "A"}, {"name": "B"}],
+    }).json()
+    mid = created["match_id"]
+    player, state = _pending_player(client, mid, ["A", "B"])
+    get_session(mid).engine_config = {"kind": "llm", "provider": "claude", "model": "sonnet"}
+
+    class Advisor:
+        last_decision = {"source": "fallback"}
+
+        def decide(self, _prompt, options):
+            return options[0]
+
+    monkeypatch.setattr("truco.api.build_llm_client", lambda *_args, **_kwargs: Advisor())
+    response = client.post(f"/matches/{mid}/advice", json={
+        "player": player, "decision_id": state["you"]["pending"]["id"],
+    })
+    assert response.status_code == 503
+
+
+def test_asesor_no_inventa_un_proveedor_si_no_hay_llm(client):
+    created = client.post("/matches", json={
+        "mode": "1v1", "seed": 5, "engine": "deterministic",
+        "players": [{"name": "A"}, {"name": "B"}],
+    }).json()
+    mid = created["match_id"]
+    player, state = _pending_player(client, mid, ["A", "B"])
+    response = client.post(f"/matches/{mid}/advice", json={
+        "player": player, "decision_id": state["you"]["pending"]["id"],
+    })
+    assert response.status_code == 422
+    assert "No hay un LLM configurado" in response.json()["detail"]
+
+
 def test_carta_ajena_es_422(client):
     from truco.cards import Card
     r = client.post("/matches", json={
@@ -339,3 +438,71 @@ def test_partida_completa_solo_http_web_vs_web(client):
     assert final["winner"] in ("A", "B")
     scores = {t["name"]: t["score"] for t in final["teams"]}
     assert max(scores.values()) >= 15
+
+
+def test_carta_tras_canto_aceptado_queda_pendiente_y_se_puede_jugar():
+    """Tras cantar truco y que se acepte, el motor pide la carta aparte: debe
+    publicarse como decisión pendiente para que la UI pueda jugarla."""
+    import threading
+
+    from truco.api import ActionRequest, CardIn, WebController, _validate_and_push
+    from truco.cards import full_deck
+    from truco.controller import VisibleState
+
+    hand = full_deck()[:3]
+    state = object.__new__(VisibleState)
+    object.__setattr__(state, "hand_cards", hand)
+    web = WebController("A")
+    chosen = []
+    t = threading.Thread(target=lambda: chosen.append(web.choose_card(state)))
+    t.start()
+
+    deadline = time.time() + 2
+    while web.snapshot_pending() is None and time.time() < deadline:
+        time.sleep(0.005)
+    assert web.snapshot_pending()["decision"] == "card"
+
+    card = hand[1]
+    _validate_and_push(web, ActionRequest(
+        player="A", action="play_card",
+        card=CardIn(palo=card.palo, numero=card.numero), tapada=True))
+    t.join(timeout=2)
+    assert chosen == [card]
+    assert web.choose_face_down(state) is True
+    assert web.snapshot_pending() is None
+
+
+def test_envido_rival_interrumpe_carta_adelantada_sin_bloquear_respuesta():
+    import threading
+
+    from truco.api import ActionRequest, WebController, _validate_and_push
+    from truco.cards import full_deck
+    from truco.controller import VisibleState
+
+    hand = full_deck()[:3]
+    state = object.__new__(VisibleState)
+    object.__setattr__(state, "hand_cards", hand)
+    object.__setattr__(state, "call_history", ["envido"])
+    web = WebController("A")
+    chosen = []
+    offer = threading.Thread(target=lambda: chosen.append(
+        web.choose_action(state, ["envido", "real_envido", "falta_envido"])))
+    offer.start()
+    deadline = time.time() + 2
+    while web.snapshot_pending() is None and time.time() < deadline:
+        time.sleep(0.005)
+    assert web.submit([("offer", "no_envido"), ("action", "jugar"),
+                       ("card", (hand[0], False))])
+    offer.join(timeout=2)
+    assert chosen == ["no_envido"]
+
+    response = threading.Thread(target=lambda: chosen.append(
+        web.choose_call_response(state, "envido")))
+    response.start()
+    deadline = time.time() + 2
+    while (web.snapshot_pending() or {}).get("decision") != "response" and time.time() < deadline:
+        time.sleep(0.005)
+    assert web.snapshot_pending()["decision"] == "response"
+    _validate_and_push(web, ActionRequest(player="A", respond="quiero"))
+    response.join(timeout=2)
+    assert chosen == ["no_envido", "quiero"]

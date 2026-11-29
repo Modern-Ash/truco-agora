@@ -53,7 +53,35 @@ Estado **visible** para ese jugador: sus cartas, jugadas de todos
 (público), marcador, quién es mano, nivel de truco vigente, ganador si
 terminó, y si es su turno: `pending` con las opciones legales
 (`jugar`, cantos disponibles, `irse_al_mazo`, respuestas `quiero`/
-`no_quiero`/escalada). Si el jugador no existe → 404.
+`no_quiero`/escalada) y un `id` único por decisión. Si el jugador no existe → 404.
+
+### `POST /matches/{id}/advice`
+
+`{"player":"A","decision_id":"ID_DEL_PENDING"}` pide una sugerencia
+para el turno humano vigente. Usa el estado visible de ese jugador y solo
+las opciones legales de su decisión. Devuelve `decision_id`, `provider`,
+`choice` y, cuando se trata de una carta, `card`. No ejecuta la acción. Usa
+el proveedor y modelo LLM configurados para un agente de la partida o, si no
+hay agente LLM, para el motor. Si no hay ningún LLM configurado devuelve 422;
+una decisión que cambió devuelve 409; un proveedor sin respuesta válida devuelve
+503 y la partida continúa normalmente. No se publica un fallback aleatorio
+como si fuera consejo del modelo.
+
+`played_history` contiene las manos anteriores con número de mano y cartas
+jugadas por asiento. Se agrega al repartir la mano siguiente; la mano vigente
+se consulta en `you.played` y `others[].played`. Las cartas jugadas boca abajo
+siguen ocultas para los demás jugadores en ambos campos.
+
+`game_events` conserva la secuencia ordenada de la partida, incluso al cambiar
+de mano: inicio y fin de mano, cartas tiradas, resultado de cada baza, cantos,
+respuestas y puntos. Cada entrada tiene `id`, `hand` y `type`; las cartas
+boca abajo solo revelan su valor al jugador que las tiró. Este registro alimenta
+el panel de actividad visible de la mesa y no depende de que el cliente haya
+estado conectado durante cada jugada.
+Cada evento `score.awarded` incluye `team`, `points`, `before`, `after` y
+`reason`: el motivo comprobado por el motor (envite aceptado o rechazado,
+flor, bazas o mazo). El historial y el resultado de mano muestran ese motivo
+para ambos equipos.
 
 El snapshot también expone `engine_config` (`kind`, `provider`, `model`),
 `step_mode` y, en cada participante agente,
@@ -80,6 +108,9 @@ ganador.
 ```
 Acciones según la decisión pendiente del jugador:
 - `play_card` + `card` (debe estar en su mano) → equivale a `jugar`.
+  Si se elige durante la oferta inicial y el rival canta envido antes de que
+  llegue el turno de carta, ese canto interrumpe la jugada adelantada: después
+  de responder hay que volver a elegir la carta.
 - `call`: `envido`, `real_envido` o `falta_envido` como oferta inicial;
   `truco`, `retruco`, `vale_cuatro`,
   `irse_al_mazo`.

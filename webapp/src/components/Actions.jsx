@@ -22,9 +22,13 @@ export function actionLabel(opt) {
   return LABELS[opt] || opt;
 }
 
-export default function Actions({ pending, onAction }) {
+export default function Actions({ pending, onAction, suggested = null }) {
   if (!pending) return null;
-  const { decision, options, call } = pending;
+  const { decision, options } = pending;
+
+  // "paso" se envía al motor como "no_envido": ambos nombres marcan el mismo botón.
+  const isSuggested = (opt) =>
+    suggested != null && (suggested === opt || (opt === "paso" && suggested === "no_envido"));
 
   let buttons = [];
   if (decision === "offer") {
@@ -45,8 +49,10 @@ export default function Actions({ pending, onAction }) {
           type="button"
           key={opt}
           data-testid={`accion-${opt}`}
+          aria-description={isSuggested(opt) ? "Sugerida por el asesor" : undefined}
           className={
             `accion ${opt.startsWith("no_") ? "neg" : "pos"} ` +
+            (isSuggested(opt) ? "accion--sugerida " : "") +
             "rounded-full px-5 py-2 font-serif-display font-bold shadow-lg " +
             "shadow-black/35 transition hover:brightness-110 " +
             (opt.startsWith("no_")
@@ -65,9 +71,9 @@ export default function Actions({ pending, onAction }) {
           }
         >
           {actionLabel(opt)}
+          {isSuggested(opt) && <span className="accion__idea" aria-hidden="true">💡</span>}
         </button>
       ))}
-      {decision === "action" && call && <small>{call}</small>}
     </div>
   );
 }

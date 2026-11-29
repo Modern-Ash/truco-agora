@@ -7,7 +7,7 @@ import {
   pickName,
   poolFor,
 } from "./names.js";
-import { matchConfigKey, spectatorKey } from "./matchStorage.js";
+import { matchConfigKey, seatKey, spectatorKey } from "./matchStorage.js";
 import SpanishCard from "./components/SpanishCard.jsx";
 import ModelPicker from "./components/ModelPicker.jsx";
 
@@ -192,8 +192,17 @@ export default function Lobby({ onCreated }) {
       };
       localStorage.setItem("truco:lastConfig", JSON.stringify(storedConfig));
       localStorage.setItem(matchConfigKey(data.match_id), JSON.stringify(storedConfig));
+      const humanSeats = resolvedSeats.filter((seat) => seat.kind === "web");
       if (allAgents) {
         localStorage.setItem(spectatorKey(data.match_id), "1");
+        localStorage.removeItem(seatKey(data.match_id));
+      } else {
+        localStorage.removeItem(spectatorKey(data.match_id));
+        if (humanSeats.length === 1) {
+          localStorage.setItem(seatKey(data.match_id), humanSeats[0].name);
+        } else {
+          localStorage.removeItem(seatKey(data.match_id));
+        }
       }
       onCreated?.(data.match_id);
     } catch (e) {
@@ -386,17 +395,16 @@ export default function Lobby({ onCreated }) {
               </div>
             </div>
 
-            <label className={`lobby-check ${allAgents ? "" : "is-disabled"}`}
-              data-testid="step-mode-label">
-              <input type="checkbox" data-testid="step-mode"
-                checked={stepMode && allAgents} disabled={!allAgents}
-                onChange={(e) => setStepMode(e.target.checked)} />
-              <span><b>Ritmo de espectador</b><small>
-                {allAgents
-                  ? "Autoplay con demora configurable o avance manual."
-                  : "Se habilita cuando todos los asientos son agentes."}
-              </small></span>
-            </label>
+            {allAgents && (
+              <label className="lobby-check" data-testid="step-mode-label">
+                <input type="checkbox" data-testid="step-mode"
+                  checked={stepMode}
+                  onChange={(e) => setStepMode(e.target.checked)} />
+                <span><b>Ritmo de espectador</b><small>
+                  Autoplay con demora configurable o avance manual.
+                </small></span>
+              </label>
+            )}
 
             <button type="button" className="lobby-submit" data-testid="crear" onClick={crear}>
               <span>Repartir y jugar</span><b>→</b>

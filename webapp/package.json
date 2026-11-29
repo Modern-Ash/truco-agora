@@ -14,6 +14,7 @@
     "dev:api": "cd .. && TRUCO_LOG_LEVEL=DEBUG TRUCO_LOG_FILE=./logs/truco-backend-debug.log .venv/bin/python -m uvicorn truco.api:app --reload --no-access-log"
   },
   "dependencies": {
+    "qrcode": "^1.5.4",
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
   },
