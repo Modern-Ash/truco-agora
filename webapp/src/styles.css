@@ -1573,8 +1573,12 @@ button.spanish-card:disabled { cursor: default; filter: saturate(.84); }
   .player-game-layout .trick-placeholder { width: 38px; height: 58px; }
   .player-game-layout .trick-card-stack--stacked { width: 58px; height: 82px; }
   .player-game-layout .trick-card-stack__layer { width: 38px; height: 58px; }
-  .player-game-layout .trick-card-stack__layer .spanish-card--played { --card-w: 38px; --card-h: 58px; }
-  .player-game-layout .trick-card-stack__layer .spanish-card-back--played { width: 38px; height: 58px; }
+  /* La mesa dibuja las cartas con tamaño "trick": sin esta regla quedaban de
+     60×92 dentro de casillas de 38×58 y se desbordaban fuera de la mesa. */
+  .player-game-layout .trick-card-stack__layer .spanish-card--played,
+  .player-game-layout .trick-card-stack__layer .spanish-card--trick { --card-w: 38px; --card-h: 58px; }
+  .player-game-layout .trick-card-stack__layer .spanish-card-back--played,
+  .player-game-layout .trick-card-stack__layer .spanish-card-back--trick { width: 38px; height: 58px; }
   .player-game-layout [data-testid="empty-table-explanation"] { font-size: .68rem; line-height: 1.2; }
   .player-game-layout .pie { padding: 0; }
   .player-game-layout .mi-zona { gap: 6px; padding: 9px 7px; border-radius: 18px; }
