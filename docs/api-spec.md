@@ -66,6 +66,14 @@ o agente → 404. La base guarda solo el SHA-256 del token. Con un asiento
 reservado, `state?player=`, `actions`, `advice` y `senas` exigen el mismo
 encabezado (403 sin él); los asientos libres siguen abiertos.
 
+### Espera de jugadores (`wait_for_players`)
+`POST /matches` acepta `"wait_for_players": true`. Con ese flag el hilo de la
+partida no reparte hasta que todos los asientos humanos están reservados; el
+estado expone `waiting_for` con los que faltan (vacío cuando ya empezó). La
+webapp lo envía cuando hay dos o más humanos. Por defecto es `false`, así que
+los clientes que no reservan asientos arrancan como antes. Una partida
+restaurada que ya había empezado no vuelve a esperar.
+
 ### Persistencia (`TRUCO_DB_PATH`)
 Con la variable definida, cada partida se guarda en SQLite al crearse y al
 terminar cada mano (puntajes, mano, historial y cartas de la última mano). Al

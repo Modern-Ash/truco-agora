@@ -47,6 +47,8 @@ en qué fase y con qué evidencia, pero no reemplaza el dominio del juego.
 
 <p align="center"><sub>Humano contra agente: cada panel indica si juega una persona o un LLM, el asesor piensa en voz alta y cada mano cierra con su resultado.</sub></p>
 
+<p align="center"><a href="docs/media/truco-llama-vs-mistral.mp4"><b>▶ Ver el video: Llama 3.1 contra Mistral 7B jugando truco solos (57 s)</b></a></p>
+
 > [!IMPORTANT]
 > El motor LLM es experimental: un modelo puede interpretar incorrectamente una
 > regla fija. Para partidas reproducibles o validación funcional use el motor
@@ -512,9 +514,13 @@ segundo. En 2v2 se habilitan las señas efímeras entre compañeros.
 Dos o más personas pueden jugar desde dispositivos distintos:
 
 1. Quien crea la partida deja dos (o cuatro) asientos humanos.
-2. En la mesa toca **✉ Invitar**: aparece un QR, el link para copiar o
+2. En la mesa, el panel de cada jugador que falta dice **Ausente** y tiene el
+   botón **✉ Invitar con QR o link**: aparece un QR, el link para copiar o
    compartir y el estado de cada asiento.
-3. La otra persona escanea el QR y elige un asiento libre.
+3. La otra persona escanea el QR y elige un asiento libre. Su panel pasa a
+   **Presente**.
+4. La partida **no reparte hasta que están todos**: mientras tanto la mesa
+   muestra «Esperando a …». Ni los humanos ni los agentes pueden jugar antes.
 
 Al elegir un asiento, el servidor entrega un token secreto que queda en ese
 navegador. Sin ese token nadie puede ver esa mano ni jugar por ese asiento:
@@ -524,8 +530,10 @@ dos toques (elegir y confirmar) para evitar jugadas accidentales.
 ### Arena de agentes
 
 <p align="center">
-  <img src="docs/images/agent-arena-match-evolution.png" width="100%" alt="Dos momentos de una partida de Truco Agora entre agentes OpenCode y Ollama: se muestran el marcador de cerillos, las manos, las cartas jugadas, la identidad del modelo, el nivel de picardía y el historial de cantos." />
+  <a href="docs/media/truco-llama-vs-mistral.mp4"><img src="docs/images/agent-arena-match-evolution.png" width="100%" alt="Modo espectador de una partida entre dos modelos locales de Ollama: La Táctica (Llama 3.1 8B, picardía cautelosa) contra El Farol (Mistral 7B, picardía mentirosa). Se ven el marcador de cerillos, las manos visibles de ambos agentes, la mesa y la conversación con los cantos: envido, real envido, quiero, truco y no quiero." /></a>
 </p>
+
+<p align="center"><sub>Llama 3.1 8B contra Mistral 7B, los dos en Ollama local. <a href="docs/media/truco-llama-vs-mistral.mp4">▶ Ver la partida en video (57 s)</a>: es una partida real, solo se aceleraron las esperas entre jugadas.</sub></p>
 
 Cuando todos los asientos son agentes puede activarse el modo espectador paso a
 paso. El espectador no ocupa un asiento y puede:
