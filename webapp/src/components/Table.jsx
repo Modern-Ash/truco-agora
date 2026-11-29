@@ -767,28 +767,7 @@ export default function Table({ state: propState, matchId, seat }) {
               )}
             </div>
             <AgentIdentity player={you} />
-            {state.waiting_for?.length > 0 ? (
-              <section
-                className="glass-panel flex w-full max-w-xl flex-col items-center gap-2 rounded-2xl
-                           border-oro/50! px-5 py-4 text-center"
-                data-testid="esperando-jugadores"
-                role="status"
-              >
-                <h3 className="font-serif-display text-lg font-bold text-crema">
-                  La partida empieza cuando se sume {state.waiting_for.join(" y ")}
-                </h3>
-                <p className="text-xs text-crema/60">
-                  Todavía no se repartieron cartas. Invitá desde el panel de {state.waiting_for.join(" y ")}.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setInviteOpen(true)}
-                  className="rounded-full bg-oro px-4 py-1.5 text-sm font-bold text-tinta hover:brightness-110"
-                >
-                  ✉ Invitar con QR o link
-                </button>
-              </section>
-            ) : you.pending ? (
+            {you.pending ? (
               <section
                 className="decision-panel glass-panel flex w-full max-w-xl flex-col items-center
                            gap-3 rounded-2xl px-5 py-4 text-center"
@@ -825,7 +804,7 @@ export default function Table({ state: propState, matchId, seat }) {
                   )}
                   <p className="flex items-center gap-2 text-sm italic text-crema/70" data-testid="esperando" role="status">
                     <Spinner testId="player-wait-spinner" />
-                    Esperando a {state.turn || "que se resuelva la jugada"}…
+                    Esperando a {state.waiting_for?.join(" y ") || state.turn || "que se resuelva la jugada"}…
                   </p>
                 </div>
               )

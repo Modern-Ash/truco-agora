@@ -1576,14 +1576,14 @@ test("un rival agente no muestra presencia ni invitación", () => {
   expect(screen.queryByTestId("presencia-Beto")).not.toBeInTheDocument();
 });
 
-test("mientras falta un humano la mesa espera: sin decisión y con invitación", async () => {
+test("mientras falta un humano la mesa espera: sin decisión, invitación en su panel", async () => {
   const st = estado1v1({ claimed_seats: ["Ana"], waiting_for: ["Beto"], turn: null });
   st.you.pending = null;
   st.you.hand = [];
   render(<Table state={st} matchId="m-espera" seat="Ana" />);
-  const panel = screen.getByTestId("esperando-jugadores");
-  expect(panel).toHaveTextContent("La partida empieza cuando se sume Beto");
+  expect(screen.getByTestId("esperando")).toHaveTextContent("Esperando a Beto");
   expect(screen.queryByTestId("panel-decision")).not.toBeInTheDocument();
-  await userEvent.setup().click(within(panel).getByRole("button"));
+  // La única invitación está en el panel del jugador que falta.
+  await userEvent.setup().click(screen.getByTestId("invitar-Beto"));
   expect(screen.getByTestId("invite-dialog")).toBeInTheDocument();
 });
