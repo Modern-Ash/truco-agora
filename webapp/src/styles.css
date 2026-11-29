@@ -1281,6 +1281,8 @@ button.spanish-card:disabled { cursor: default; filter: saturate(.84); }
 .seat-config {
   position: relative;
   display: grid;
+  /* Sin esto, la tarjeta humana se estira para igualar a la del agente. */
+  align-content: start;
   gap: 8px;
   padding: 12px;
   border: 1px solid rgba(247, 243, 234, .1);
@@ -1312,6 +1314,7 @@ button.spanish-card:disabled { cursor: default; filter: saturate(.84); }
 .lobby-submit {
   display: flex;
   width: 100%;
+  margin-top: 14px;
   min-height: 50px;
   align-items: center;
   justify-content: space-between;
@@ -1626,19 +1629,21 @@ button.spanish-card:disabled { cursor: default; filter: saturate(.84); }
   border: 1px solid rgba(46, 230, 196, .45);
 }
 
-/* Ajustes móviles: agregar al final de webapp/src/styles.css */
+/* Ajustes móviles del lobby. Solo en pantallas angostas: en escritorio el
+   número de asiento en el flujo estiraba las tarjetas y sus botones. */
+@media (max-width: 639px) {
+  /* Títulos en una línea y ancho para el texto */
+  .lobby-hero h1 { white-space: nowrap; font-size: clamp(2rem, 9vw, 3.2rem); }
+  .lobby-panel__title h2 { white-space: nowrap; }
+  .lobby-panel__title > div { flex: 1; min-width: 0; }
 
-/* Lobby: títulos en una línea y ancho para el texto */
-.lobby-hero h1 { white-space: nowrap; font-size: clamp(2rem, 9vw, 3.2rem); }
-.lobby-panel__title h2 { white-space: nowrap; }
-.lobby-panel__title > div { flex: 1; min-width: 0; }
+  /* Número de asiento dentro del flujo, no encima del campo de nombre */
+  .seat-config__number { position: static; align-self: flex-start; }
 
-/* Número de asiento dentro del flujo, no encima del campo de nombre */
-.seat-config__number { position: static; align-self: flex-start; }
-
-/* Targets táctiles de al menos 44 px */
-.lobby-segment--small .lobby-choice,
-.picardia-levels .lobby-choice { min-height: 44px; }
+  /* Targets táctiles de al menos 44 px */
+  .lobby-segment--small .lobby-choice,
+  .picardia-levels .lobby-choice { min-height: 44px; }
+}
 .accion { min-height: 44px; }
 
 /* Botón de partida visible al final del formulario en celular */
