@@ -287,12 +287,21 @@ body {
   50% { transform: rotate(10deg) scale(1.15); filter: drop-shadow(0 0 12px rgba(255, 214, 102, 1)); }
 }
 @media (max-width: 640px) {
-  /* En el teléfono no hay lugar al costado: el globo flota centrado arriba. */
-  .llm-advice { left: 50%; translate: -50% 0; transform-origin: bottom center; }
-  @keyframes pensamiento-flota {
-    0%, 100% { translate: -50% 0; }
-    50% { translate: -50% -5px; }
+  /* En el teléfono flotar encima tapaba las cartas de la mesa: el globo va
+     dentro de la zona del jugador, compacto, entre las opciones y la mano. */
+  .llm-advice {
+    position: relative;
+    bottom: auto;
+    left: auto;
+    max-width: 100%;
+    padding: 8px 24px 9px;
+    border-radius: 24px;
+    font-size: .78rem;
+    animation: pensamiento-aparece .45s cubic-bezier(.2, 1.4, .4, 1) both;
   }
+  .llm-advice::before, .llm-advice::after { display: none; }
+  .llm-advice small { display: none; }
+  .llm-advice__spark { top: -14px; right: 10px; font-size: 1.2rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .llm-advice, .llm-advice__spark { animation: none; }
